@@ -12,10 +12,11 @@ import "android.net.*"
 import "java.net.*"
 import "java.io.*"
 import "java.util.*"
+import "java.text.*"
 import "org.json.*"
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "3.1"
+local CURRENT_VERSION = "3.2"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_NUMBER = "923323424042"
@@ -33,9 +34,6 @@ local savedFontSize = prefs.getInt("font_size", 19)
 local savedTheme = prefs.getString("theme", "dark")
 local savedCity = prefs.getString("city", "Rajanpur")
 local savedCountry = prefs.getString("country", "Pakistan")
-local tasbeehCount = prefs.getInt("tasbeeh_count", 0)
-local tasbeehTarget = prefs.getInt("tasbeeh_target", 33)
-local tasbeehTitle = prefs.getString("tasbeeh_title", "SubhanAllah")
 local hadithAutoNext = prefs.getBoolean("hadith_auto_next", true)
 
 -- Runtime State
@@ -47,6 +45,25 @@ local currentSpeed = 1.0
 local autoPlayMode = "continuous"
 local updateCheckedOnBoot = false
 local ttsDoneCallback = nil
+local toneGen = nil
+
+local function playTapClickSound()
+  pcall(function()
+    if toneGen == nil then
+      toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
+    end
+    toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 40)
+  end)
+end
+
+local function playTargetDoneSound()
+  pcall(function()
+    if toneGen == nil then
+      toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+    end
+    toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 200)
+  end)
+end
 
 local function getColors()
   if savedTheme == "light" then
@@ -145,7 +162,7 @@ local function httpGet(urlStr, callback)
         local conn = url.openConnection()
         conn.setConnectTimeout(12000)
         conn.setReadTimeout(15000)
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/3.1")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/3.2")
         local code = conn.getResponseCode()
         if code == 200 then
           local reader = BufferedReader(InputStreamReader(conn.getInputStream(), "UTF-8"))
@@ -1473,80 +1490,280 @@ local function openPrayerTimes()
   end)
 end
 
--- Digital Tasbeeh Counter
+-- Upgraded Digital Tasbeeh Counter (v3.2)
 local function openDigitalTasbeeh()
-  showOverlayDialog("Digital Tasbeeh Counter", function(body, c)
-    local presets = {"SubhanAllah", "Alhamdulillah", "Allahu Akbar", "Astaghfirullah", "Durood Sharif"}
-    local spPreset = Spinner(service)
-    spPreset.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, presets))
-    body.addView(spPreset)
+  local function getZikrList()
+    local raw = prefs.getString("tasbeeh_list_json", "")
+    local ok, arr = pcall(function() return JSONArray(raw) end)
+    if ok and arr and arr.length() > 0 then
+      local list = {}
+      for i = 0, arr.length() - 1 do
+        table.insert(list, arr.getString(i))
+      end
+      return list
+    end
+    return {"SubhanAllah", "Alhamdulillah", "Allahu Akbar", "Astaghfirullah", "Durood Sharif"}
+  end
+
+  local function saveZikrList(list)
+    local arr = JSONArray()
+    for _, item in ipairs(list) do
+      arr.put(tostring(item))
+    end
+    editor.putString("tasbeeh_list_json", arr.toString()).apply()
+  end
+
+  local function getTodayKey()
+    local sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    return "tasbeeh_today_" .. sdf.format(Date())
+  end
+
+  local zikrList = getZikrList()
+  local activeZikr = prefs.getString("tasbeeh_active_zikr", zikrList[1])
+  local volumeCountEnabled = prefs.getBoolean("tasbeeh_vol_count", false)
+  local soundEnabled = prefs.getBoolean("tasbeeh_sound", true)
+
+  local dlg = showOverlayDialog("Digital Tasbeeh Counter", function(body, c, dialogRef)
+    local function getCountFor(name)
+      return prefs.getInt("zikr_cnt_" .. name, 0)
+    end
+    local function setCountFor(name, val)
+      editor.putInt("zikr_cnt_" .. name, val).apply()
+    end
+    local function getTargetFor(name)
+      return prefs.getInt("zikr_tgt_" .. name, 33)
+    end
+    local function setTargetFor(name, val)
+      editor.putInt("zikr_tgt_" .. name, val).apply()
+    end
+
+    -- Stats Card
+    local statsCard = createCardContainer(c)
+    local tvStats = TextView(service)
+    tvStats.setTextColor(c.subtext)
+    tvStats.setTextSize(14)
+    statsCard.addView(tvStats)
 
     local tvDisplay = TextView(service)
-    tvDisplay.setText(tasbeehTitle .. "\nCount: " .. tostring(tasbeehCount) .. " / " .. tostring(tasbeehTarget))
-    tvDisplay.setTextSize(24)
+    tvDisplay.setTextSize(23)
     tvDisplay.setTypeface(nil, Typeface.BOLD)
     tvDisplay.setTextColor(c.accent)
     tvDisplay.setGravity(Gravity.CENTER)
-    tvDisplay.setPadding(0, 30, 0, 30)
-    body.addView(tvDisplay)
+    tvDisplay.setPadding(0, 20, 0, 20)
+    statsCard.addView(tvDisplay)
+    body.addView(statsCard)
 
-    spPreset.setOnItemSelectedListener(AdapterView.OnItemSelectedListener{
-      onItemSelected = function(parent, view, pos)
-        tasbeehTitle = presets[pos + 1]
-        editor.putString("tasbeeh_title", tasbeehTitle).apply()
-        tvDisplay.setText(tasbeehTitle .. "\nCount: " .. tostring(tasbeehCount) .. " / " .. tostring(tasbeehTarget))
-      end,
-      onNothingSelected = function() end
-    })
+    local function refreshUI()
+      local cnt = getCountFor(activeZikr)
+      local tgt = getTargetFor(activeZikr)
+      local todayTotal = prefs.getInt(getTodayKey(), 0)
+      local lifetimeTotal = prefs.getInt("tasbeeh_lifetime_total", 0)
+      tvStats.setText("Today's Total: " .. tostring(todayTotal) .. "  |  Lifetime Total: " .. tostring(lifetimeTotal))
+      local tgtLabel = (tgt <= 0) and "Unlimited" or tostring(tgt)
+      tvDisplay.setText(activeZikr .. "\nCount: " .. tostring(cnt) .. " / " .. tgtLabel)
+    end
 
-    local btnCount = createStyledButton("Tap to Count (+1)", c.accent, c.btnText)
-    btnCount.setPadding(30, 50, 30, 50)
-    btnCount.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        tasbeehCount = tasbeehCount + 1
-        editor.putInt("tasbeeh_count", tasbeehCount).apply()
-        tvDisplay.setText(tasbeehTitle .. "\nCount: " .. tostring(tasbeehCount) .. " / " .. tostring(tasbeehTarget))
-        pcall(function()
-          local vib = service.getSystemService(Context.VIBRATOR_SERVICE)
-          if vib then
-            if tasbeehCount == tasbeehTarget or tasbeehCount == 100 then
-              vib.vibrate(250)
-              showToast("Target Reached: " .. tostring(tasbeehCount))
-            else
-              vib.vibrate(25)
-            end
+    local function incrementCount()
+      local cnt = getCountFor(activeZikr) + 1
+      local tgt = getTargetFor(activeZikr)
+      setCountFor(activeZikr, cnt)
+
+      local tKey = getTodayKey()
+      local todayTotal = prefs.getInt(tKey, 0) + 1
+      local lifetimeTotal = prefs.getInt("tasbeeh_lifetime_total", 0) + 1
+      editor.putInt(tKey, todayTotal).putInt("tasbeeh_lifetime_total", lifetimeTotal).apply()
+
+      refreshUI()
+
+      local reached = (tgt > 0 and cnt == tgt)
+      pcall(function()
+        local vib = service.getSystemService(Context.VIBRATOR_SERVICE)
+        if vib then
+          if reached then
+            vib.vibrate(280)
+          else
+            vib.vibrate(25)
           end
-        end)
+        end
+      end)
+      if soundEnabled then
+        if reached then
+          playTargetDoneSound()
+          showToast("Target Reached: " .. tostring(cnt))
+        else
+          playTapClickSound()
+        end
+      elseif reached then
+        showToast("Target Reached: " .. tostring(cnt))
       end
+    end
+
+    -- Main Tap Button
+    local btnCount = createStyledButton("Tap to Count (+1)", c.accent, c.btnText)
+    btnCount.setPadding(30, 52, 30, 52)
+    btnCount.setOnClickListener(View.OnClickListener{
+      onClick = function() incrementCount() end
     })
     body.addView(btnCount)
 
-    local btnTarget = createStyledButton("Switch Target (33 / 100 / Unlimited)", c.card, c.text)
-    btnTarget.setOnClickListener(View.OnClickListener{
+    -- Undo (-1) Button
+    local btnUndo = createStyledButton("Undo / Minus (-1)", c.card, c.text)
+    btnUndo.setOnClickListener(View.OnClickListener{
       onClick = function()
-        if tasbeehTarget == 33 then
-          tasbeehTarget = 100
-        elseif tasbeehTarget == 100 then
-          tasbeehTarget = 1000
+        local cnt = getCountFor(activeZikr)
+        if cnt > 0 then
+          setCountFor(activeZikr, cnt - 1)
+          local tKey = getTodayKey()
+          local todayTotal = math.max(0, prefs.getInt(tKey, 0) - 1)
+          local lifetimeTotal = math.max(0, prefs.getInt("tasbeeh_lifetime_total", 0) - 1)
+          editor.putInt(tKey, todayTotal).putInt("tasbeeh_lifetime_total", lifetimeTotal).apply()
+          refreshUI()
+          showToast("Count decreased by 1")
         else
-          tasbeehTarget = 33
+          showToast("Count is already 0")
         end
-        editor.putInt("tasbeeh_target", tasbeehTarget).apply()
-        tvDisplay.setText(tasbeehTitle .. "\nCount: " .. tostring(tasbeehCount) .. " / " .. tostring(tasbeehTarget))
       end
     })
-    body.addView(btnTarget)
+    body.addView(btnUndo)
 
-    local btnReset = createStyledButton("Reset Counter", c.card, c.text)
+    -- Select Zikr Spinner
+    local lblZikr = TextView(service)
+    lblZikr.setText("\nSelect Zikr / Wazifa:")
+    lblZikr.setTextColor(c.text)
+    body.addView(lblZikr)
+
+    local spZikr = Spinner(service)
+    local function reloadSpinner()
+      zikrList = getZikrList()
+      spZikr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, zikrList))
+      for i, name in ipairs(zikrList) do
+        if name == activeZikr then
+          spZikr.setSelection(i - 1)
+          break
+        end
+      end
+    end
+    reloadSpinner()
+
+    spZikr.setOnItemSelectedListener(AdapterView.OnItemSelectedListener{
+      onItemSelected = function(parent, view, pos)
+        activeZikr = zikrList[pos + 1]
+        editor.putString("tasbeeh_active_zikr", activeZikr).apply()
+        refreshUI()
+      end,
+      onNothingSelected = function() end
+    })
+    body.addView(spZikr)
+
+    -- Add Custom Zikr Button
+    local btnAddZikr = createStyledButton("Add Custom Zikr", c.card, c.text)
+    btnAddZikr.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local input = EditText(service)
+        input.setHint("Enter Zikr (e.g. Ya Hayyu Ya Qayyum)")
+        local aDlg = newJieshuoDialog("Add Custom Zikr")
+        aDlg.setView(input)
+        aDlg.setPositiveButton("Save", DialogInterface.OnClickListener{
+          onClick = function()
+            local newName = input.getText().toString():match("^%s*(.-)%s*$")
+            if newName ~= "" then
+              table.insert(zikrList, newName)
+              saveZikrList(zikrList)
+              activeZikr = newName
+              editor.putString("tasbeeh_active_zikr", activeZikr).apply()
+              reloadSpinner()
+              refreshUI()
+              showToast("Added: " .. newName)
+            else
+              showToast("Please enter a valid zikr")
+            end
+          end
+        })
+        aDlg.setNegativeButton("Cancel", nil)
+        aDlg.show()
+      end
+    })
+    body.addView(btnAddZikr)
+
+    -- Set Custom Target Button
+    local btnCustomTarget = createStyledButton("Set Target (33 / 100 / Custom)", c.card, c.text)
+    btnCustomTarget.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local input = EditText(service)
+        input.setHint("Enter target number (0 for Unlimited)")
+        input.setInputType(2)
+        local tDlg = newJieshuoDialog("Set Zikr Target")
+        tDlg.setView(input)
+        tDlg.setPositiveButton("Set", DialogInterface.OnClickListener{
+          onClick = function()
+            local num = tonumber(input.getText().toString())
+            if num and num >= 0 then
+              setTargetFor(activeZikr, math.floor(num))
+              refreshUI()
+              showToast("Target updated")
+            else
+              showToast("Invalid target number")
+            end
+          end
+        })
+        tDlg.setNegativeButton("Cancel", nil)
+        tDlg.show()
+      end
+    })
+    body.addView(btnCustomTarget)
+
+    -- Tap Sound Toggle
+    local btnSoundToggle = createStyledButton("Tap Click Sound: " .. (soundEnabled and "ON" or "OFF"), c.card, c.text)
+    btnSoundToggle.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        soundEnabled = not soundEnabled
+        editor.putBoolean("tasbeeh_sound", soundEnabled).apply()
+        btnSoundToggle.setText("Tap Click Sound: " .. (soundEnabled and "ON" or "OFF"))
+      end
+    })
+    body.addView(btnSoundToggle)
+
+    -- Volume Up Counting Toggle
+    local btnVolToggle = createStyledButton("Volume Up Button Count: " .. (volumeCountEnabled and "ON" or "OFF"), c.card, c.text)
+    btnVolToggle.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        volumeCountEnabled = not volumeCountEnabled
+        editor.putBoolean("tasbeeh_vol_count", volumeCountEnabled).apply()
+        btnVolToggle.setText("Volume Up Button Count: " .. (volumeCountEnabled and "ON" or "OFF"))
+        if volumeCountEnabled then
+          showToast("Press Volume Up key while on this screen to count +1")
+        end
+      end
+    })
+    body.addView(btnVolToggle)
+
+    -- Reset Current Zikr Button
+    local btnReset = createStyledButton("Reset Current Zikr Count", c.card, c.text)
     btnReset.setOnClickListener(View.OnClickListener{
       onClick = function()
-        tasbeehCount = 0
-        editor.putInt("tasbeeh_count", 0).apply()
-        tvDisplay.setText(tasbeehTitle .. "\nCount: 0 / " .. tostring(tasbeehTarget))
-        showToast("Tasbeeh Reset")
+        setCountFor(activeZikr, 0)
+        refreshUI()
+        showToast(activeZikr .. " count reset to 0")
       end
     })
     body.addView(btnReset)
+
+    -- Hardware Volume Up Key Listener
+    pcall(function()
+      dialogRef.setOnKeyListener(DialogInterface.OnKeyListener{
+        onKey = function(d, keyCode, event)
+          if volumeCountEnabled and keyCode == KeyEvent.KEYCODE_VOLUME_UP then
+            if event.getAction() == KeyEvent.ACTION_DOWN then
+              incrementCount()
+            end
+            return true
+          end
+          return false
+        end
+      })
+    end)
+
+    refreshUI()
   end)
 end
 

@@ -1,5 +1,5 @@
 {
-  "version": "3.0",
+  "version": "3.1",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Islamic Hub Pro v3.0: Added 6 Urdu Tafaseer, View Tafseer button, Telegram channel integration, and bug fixes."
+  "notes": "Islamic Hub Pro v3.1 Release Notes:\n1. Urdu Translation Voice Choice: Added Selected Translator Voice (Urdu TTS) alongside Human Voice (Shamshad Ali Khan MP3) in Settings.\n2. Smart Direct Auto-Update: Automatically locates Jieshuo plugin folders to overwrite main.lua directly with scrollable release notes.\n3. Quran Reader Upgrades: Added Go to Ayat jump, Continuous/Repeat/Stop auto-play modes, and improved Tafseer fallback.\n4. Quran & Hadith Search: Search verses and hadiths directly by keyword or topic.\n5. Multiple Bookmarks: Save and manage favorite Ayats, Hadiths, and Duas.\n6. Offline 6 Kalimas & Namaz Guide: Added complete Six Kalimas and Wuzu/Namaz guide."
 }

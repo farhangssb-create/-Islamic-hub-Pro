@@ -34,6 +34,8 @@ import "android.widget.Spinner"
 import "android.widget.TextView"
 import "android.widget.Toast"
 import "java.io.BufferedReader"
+import "java.io.File"
+import "java.io.FileOutputStream"
 import "java.io.InputStreamReader"
 import "java.net.URL"
 import "java.net.URLEncoder"
@@ -43,7 +45,9 @@ import "org.json.JSONObject"
 
 local ctx = service or activity or this
 local APP_NAME = "Islamic Hub Pro"
-local APP_VERSION = "Version 3.0"
+local CURRENT_VERSION = "3.0"
+local APP_VERSION = "Version " .. CURRENT_VERSION
+local VERSION_CHECK_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local DEV_NAME = "Hafiz Muhammad Farhan"
 local DEV_CREDIT = "Developed by " .. DEV_NAME
 local WHATSAPP_NUMBER = "923323424042"
@@ -548,6 +552,111 @@ local function fetchUrlAsync(urlStr, callback)
     })).start()
 end
 
+-- Auto-Update System (Checks GitHub version.json and updates current script file)
+local function getCurrentScriptPath()
+    local path = nil
+    pcall(function()
+        if debug and debug.getinfo then
+            local src = debug.getinfo(1, "S").source
+            if src and src:sub(1, 1) == "@" then
+                path = src:sub(2)
+            end
+        end
+    end)
+    return path
+end
+
+local function downloadAndInstallUpdate(downloadUrl, newVer)
+    notifyUser("Downloading update v" .. tostring(newVer) .. "...")
+    fetchUrlAsync(downloadUrl, function(ok, newCode)
+        if not ok or not newCode or #newCode < 200 then
+            notifyUser("Update download failed. Please check internet connection.")
+            return
+        end
+        local scriptPath = getCurrentScriptPath()
+        local saved = false
+        if scriptPath ~= nil and scriptPath ~= "" then
+            saved = pcall(function()
+                local fileObj = File(scriptPath)
+                local fos = FileOutputStream(fileObj, false)
+                fos.write(luajava.newInstance("java.lang.String", newCode).getBytes("UTF-8"))
+                fos.flush()
+                fos.close()
+            end)
+        end
+        if saved then
+            notifyUser("Updated to v" .. tostring(newVer) .. "! Please reopen the plugin.")
+        else
+            copyToClipboard("Islamic Hub Pro v" .. tostring(newVer), newCode)
+            notifyUser("Update code copied to clipboard! Paste into main.lua.")
+        end
+    end)
+end
+
+local function checkForPluginUpdates(manualTrigger)
+    fetchUrlAsync(VERSION_CHECK_URL .. "?t=" .. tostring(os.time()), function(ok, res)
+        if not ok then
+            if manualTrigger then
+                notifyUser("Could not check for updates. Check internet.")
+            end
+            return
+        end
+        local parsed, remoteVer, updateUrl, releaseNotes = pcall(function()
+            local j = JSONObject(res)
+            local v = j.getString("version")
+            local u = j.getString("url")
+            local n = j.optString("notes", "New features and improvements available.")
+            return v, u, n
+        end)
+        if parsed and remoteVer ~= nil and remoteVer ~= "" and remoteVer ~= CURRENT_VERSION then
+            local th = getTheme()
+            local upLayout = LinearLayout(ctx)
+            upLayout.setOrientation(LinearLayout.VERTICAL)
+            upLayout.setPadding(28, 24, 28, 24)
+            upLayout.setBackgroundColor(th.bg)
+
+            local msgTv = TextView(ctx)
+            msgTv.setText("New Version Available: v" .. remoteVer .. "\nCurrent Version: v" .. CURRENT_VERSION .. "\n\nWhat's New:\n" .. tostring(releaseNotes))
+            msgTv.setTextSize(15)
+            msgTv.setTextColor(th.text)
+            upLayout.addView(msgTv)
+
+            local upDlg = AlertDialog.Builder(ctx)
+                .setTitle("Update Available (" .. APP_NAME .. ")")
+                .setView(upLayout)
+                .create()
+
+            local nowBtn = Button(ctx)
+            nowBtn.setText("Update Now")
+            nowBtn.setOnClickListener(View.OnClickListener{
+                onClick = function(v)
+                    upDlg.dismiss()
+                    downloadAndInstallUpdate(updateUrl, remoteVer)
+                end
+            })
+            upLayout.addView(nowBtn)
+
+            local laterBtn = Button(ctx)
+            laterBtn.setText("Later")
+            laterBtn.setOnClickListener(View.OnClickListener{
+                onClick = function(v)
+                    upDlg.dismiss()
+                end
+            })
+            upLayout.addView(laterBtn)
+
+            pcall(function()
+                if upDlg.getWindow() ~= nil then
+                    upDlg.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                end
+            end)
+            upDlg.show()
+        elseif manualTrigger then
+            notifyUser("You are already using the latest version (" .. APP_VERSION .. ").")
+        end
+    end)
+end
+
 local function buildHeader()
     local th = getTheme()
     local headerBox = LinearLayout(ctx)
@@ -802,7 +911,7 @@ showMainScreen = function()
         "4. 99 Names of Allah (Asma-ul-Husna - Arabic & Urdu Swipe)",
         "5. Live Prayer Times & Hijri Calendar (City-Based)",
         "6. Digital Tasbeeh Counter (Presets & Target Alerts)",
-        "7. Settings (Tafseer, Translator, Audio Mode & Telegram)"
+        "7. Settings (Tafseer, Translator, Updates & Telegram)"
     }
 
     local dlg = AlertDialog.Builder(ctx).setView(root).create()
@@ -833,6 +942,7 @@ showMainScreen = function()
     root.addView(closeBtn)
 
     showOverlayDialog(dlg, false)
+    checkForPluginUpdates(false)
 end
 
 showQariSelection = function()
@@ -2824,6 +2934,16 @@ showSettings = function()
         end
     })
     layout.addView(themeBtn)
+
+    local checkUpdateBtn = Button(ctx)
+    checkUpdateBtn.setText("Check for Plugin Updates")
+    checkUpdateBtn.setOnClickListener(View.OnClickListener{
+        onClick = function(v)
+            notifyUser("Checking for updates...")
+            checkForPluginUpdates(true)
+        end
+    })
+    layout.addView(checkUpdateBtn)
 
     local devHeader = TextView(ctx)
     devHeader.setText("\n--- Developer Info & Community ---")

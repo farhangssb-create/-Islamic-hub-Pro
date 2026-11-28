@@ -14,14 +14,13 @@ import "java.io.*"
 import "java.util.*"
 import "org.json.*"
 
-local ctx = service or activity or this
 local APP_NAME = "Islamic Hub Pro"
 local CURRENT_VERSION = "3.1"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_NUMBER = "923323424042"
 
-local prefs = ctx.getSharedPreferences("IslamicHubProPrefs_v3", 0)
+local prefs = service.getSharedPreferences("IslamicHubProPrefs_v3", 0)
 local editor = prefs.edit()
 
 -- Saved Preferences
@@ -30,16 +29,16 @@ local savedTranslator = prefs.getString("translator", "ur.jalandhry")
 local savedUrduAudioMode = prefs.getString("urdu_audio_mode", "mp3")
 local savedTafseer = prefs.getString("tafseer", "159")
 local savedPlaybackMode = prefs.getString("playback_mode", "ar_ur")
-local savedFontSize = prefs.getInt("font_size", 20)
+local savedFontSize = prefs.getInt("font_size", 19)
 local savedTheme = prefs.getString("theme", "dark")
-local savedCity = prefs.getString("city", "Faisalabad")
+local savedCity = prefs.getString("city", "Rajanpur")
 local savedCountry = prefs.getString("country", "Pakistan")
 local tasbeehCount = prefs.getInt("tasbeeh_count", 0)
 local tasbeehTarget = prefs.getInt("tasbeeh_target", 33)
 local tasbeehTitle = prefs.getString("tasbeeh_title", "SubhanAllah")
 local hadithAutoNext = prefs.getBoolean("hadith_auto_next", true)
 
--- Runtime Variables
+-- Runtime State
 local mediaPlayer = nil
 local ttsEngine = nil
 local ttsReady = false
@@ -77,7 +76,7 @@ local function showToast(msg)
   Handler(Looper.getMainLooper()).post(Runnable{
     run = function()
       pcall(function()
-        Toast.makeText(ctx, tostring(msg), Toast.LENGTH_SHORT).show()
+        Toast.makeText(service, tostring(msg), Toast.LENGTH_SHORT).show()
       end)
     end
   })
@@ -85,7 +84,7 @@ end
 
 local function copyToClipboard(text, label)
   pcall(function()
-    local cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
+    local cm = service.getSystemService(Context.CLIPBOARD_SERVICE)
     local clip = ClipData.newPlainText(label or "Islamic Hub Pro", tostring(text))
     cm.setPrimaryClip(clip)
     showToast("Copied to clipboard")
@@ -100,7 +99,7 @@ local function shareText(text)
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     local chooser = Intent.createChooser(intent, "Share via")
     chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    ctx.startActivity(chooser)
+    service.startActivity(chooser)
   end)
 end
 
@@ -108,21 +107,16 @@ local function openUrl(urlStr)
   pcall(function()
     local intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlStr))
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    ctx.startActivity(intent)
+    service.startActivity(intent)
   end)
 end
 
-local function attachWindowOverlay(dlg)
-  pcall(function()
-    local win = dlg.getWindow()
-    if win ~= nil then
-      if Build.VERSION.SDK_INT >= 22 then
-        win.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-      else
-        win.setType(WindowManager.LayoutParams.TYPE_SYSTEM_ALERT)
-      end
-    end
-  end)
+local function newJieshuoDialog(titleStr)
+  local dlg = LuaDialog(service)
+  if titleStr and titleStr ~= "" then
+    dlg.setTitle(tostring(titleStr))
+  end
+  return dlg
 end
 
 local function stripHtml(str)
@@ -180,7 +174,7 @@ local function httpGet(urlStr, callback)
   }).start()
 end
 
--- Audio & TTS Cleanup
+-- Audio & TTS Engine
 local function stopAllAudio()
   isPlayingAudio = false
   ttsDoneCallback = nil
@@ -207,7 +201,7 @@ local function initTTS(onReady)
     return
   end
   pcall(function()
-    ttsEngine = TextToSpeech(ctx, TextToSpeech.OnInitListener{
+    ttsEngine = TextToSpeech(service, TextToSpeech.OnInitListener{
       onInit = function(status)
         if status == TextToSpeech.SUCCESS then
           ttsReady = true
@@ -398,58 +392,43 @@ end
 
 local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
   local c = getColors()
-  local dlg = AlertDialog.Builder(ctx).create()
-  local root = LinearLayout(ctx)
+  local dlg = newJieshuoDialog("Update Available: v" .. tostring(remoteVersion))
+  local root = LinearLayout(service)
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
-  root.setPadding(36, 36, 36, 36)
+  root.setPadding(30, 30, 30, 30)
 
-  local title = TextView(ctx)
-  title.setText("Update Available: v" .. tostring(remoteVersion))
-  title.setTextSize(20)
-  title.setTextColor(c.accent)
-  title.setTypeface(nil, Typeface.BOLD)
-  root.addView(title)
-
-  local sub = TextView(ctx)
+  local sub = TextView(service)
   sub.setText("Current Version: v" .. CURRENT_VERSION .. "\n\nWhat's New:")
   sub.setTextSize(15)
   sub.setTextColor(c.subtext)
-  sub.setPadding(0, 12, 0, 10)
+  sub.setPadding(0, 0, 0, 10)
   root.addView(sub)
 
-  local scroll = ScrollView(ctx)
-  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 420)
+  local scroll = ScrollView(service)
+  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 400)
   scroll.setLayoutParams(lp)
   scroll.setBackgroundColor(c.card)
-  scroll.setPadding(24, 24, 24, 24)
+  scroll.setPadding(20, 20, 20, 20)
 
-  local notesTv = TextView(ctx)
+  local notesTv = TextView(service)
   notesTv.setText(tostring(releaseNotes or "Bug fixes and improvements."))
   notesTv.setTextSize(15)
   notesTv.setTextColor(c.text)
   scroll.addView(notesTv)
   root.addView(scroll)
 
-  local btnRow = LinearLayout(ctx)
-  btnRow.setOrientation(LinearLayout.HORIZONTAL)
-  btnRow.setPadding(0, 24, 0, 0)
-
-  local btnUpdate = Button(ctx)
+  local btnUpdate = Button(service)
   btnUpdate.setText("Update Now")
+  btnUpdate.setAllCaps(false)
   btnUpdate.setBackgroundColor(c.accent)
   btnUpdate.setTextColor(c.btnText)
-  local blp1 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-  blp1.setMargins(0, 0, 12, 0)
-  btnUpdate.setLayoutParams(blp1)
 
-  local btnLater = Button(ctx)
+  local btnLater = Button(service)
   btnLater.setText("Later")
+  btnLater.setAllCaps(false)
   btnLater.setBackgroundColor(c.card)
   btnLater.setTextColor(c.text)
-  local blp2 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-  blp2.setMargins(12, 0, 0, 0)
-  btnLater.setLayoutParams(blp2)
 
   btnUpdate.setOnClickListener(View.OnClickListener{
     onClick = function()
@@ -467,24 +446,18 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
             end)
             if wrote then
               dlg.dismiss()
-              local okDlg = AlertDialog.Builder(ctx)
-                .setTitle("Update Successful")
-                .setMessage("Islamic Hub Pro has been updated to Version " .. tostring(remoteVersion) .. " directly at:\n" .. targetPath .. "\n\nPlease reopen the plugin to apply changes.")
-                .setPositiveButton("OK", nil)
-                .create()
-              attachWindowOverlay(okDlg)
+              local okDlg = newJieshuoDialog("Update Successful")
+              okDlg.setMessage("Islamic Hub Pro has been updated to Version " .. tostring(remoteVersion) .. " directly at:\n" .. targetPath .. "\n\nPlease reopen the plugin to apply changes.")
+              okDlg.setPositiveButton("OK", nil)
               okDlg.show()
               return
             end
           end
           copyToClipboard(codeData, "Islamic Hub Pro v" .. tostring(remoteVersion))
           dlg.dismiss()
-          local clipDlg = AlertDialog.Builder(ctx)
-            .setTitle("Update Downloaded")
-            .setMessage("Could not locate plugin path automatically. The v" .. tostring(remoteVersion) .. " code has been copied to your clipboard. Please paste it into main.lua.")
-            .setPositiveButton("OK", nil)
-            .create()
-          attachWindowOverlay(clipDlg)
+          local clipDlg = newJieshuoDialog("Update Downloaded")
+          clipDlg.setMessage("Could not locate plugin path automatically. The v" .. tostring(remoteVersion) .. " code has been copied to your clipboard. Please paste it into main.lua.")
+          clipDlg.setPositiveButton("OK", nil)
           clipDlg.show()
         else
           btnUpdate.setEnabled(true)
@@ -499,12 +472,9 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
     onClick = function() dlg.dismiss() end
   })
 
-  btnRow.addView(btnUpdate)
-  btnRow.addView(btnLater)
-  root.addView(btnRow)
-
+  root.addView(btnUpdate)
+  root.addView(btnLater)
   dlg.setView(root)
-  attachWindowOverlay(dlg)
   dlg.show()
 end
 
@@ -554,79 +524,59 @@ end
 
 -- UI Helpers
 local function createStyledButton(text, bgColor, textColor)
-  local btn = Button(ctx)
+  local btn = Button(service)
   btn.setText(text)
   btn.setAllCaps(false)
   btn.setTextSize(16)
   btn.setTextColor(textColor)
   local gd = GradientDrawable()
   gd.setColor(bgColor)
-  gd.setCornerRadius(16)
+  gd.setCornerRadius(14)
   btn.setBackground(gd)
   local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-  lp.setMargins(0, 10, 0, 10)
+  lp.setMargins(0, 8, 0, 8)
   btn.setLayoutParams(lp)
-  btn.setPadding(24, 22, 24, 22)
+  btn.setPadding(22, 20, 22, 20)
   return btn
 end
 
 local function createCardContainer(c)
-  local layout = LinearLayout(ctx)
+  local layout = LinearLayout(service)
   layout.setOrientation(LinearLayout.VERTICAL)
   local gd = GradientDrawable()
   gd.setColor(c.card)
-  gd.setCornerRadius(18)
+  gd.setCornerRadius(16)
   gd.setStroke(2, c.border)
   layout.setBackground(gd)
   local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-  lp.setMargins(0, 12, 0, 12)
+  lp.setMargins(0, 10, 0, 10)
   layout.setLayoutParams(lp)
-  layout.setPadding(24, 24, 24, 24)
+  layout.setPadding(22, 22, 22, 22)
   return layout
 end
 
 local function showOverlayDialog(titleText, buildContentFn, onDismissFn)
   local c = getColors()
-  local dlg = AlertDialog.Builder(ctx).create()
-  local root = LinearLayout(ctx)
+  local dlg = newJieshuoDialog(titleText)
+  local root = LinearLayout(service)
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
-  root.setPadding(28, 28, 28, 28)
+  root.setPadding(24, 24, 24, 24)
 
-  local header = LinearLayout(ctx)
-  header.setOrientation(LinearLayout.HORIZONTAL)
-  header.setGravity(Gravity.CENTER_VERTICAL)
-  header.setPadding(0, 0, 0, 16)
-
-  local btnBack = Button(ctx)
-  btnBack.setText("Back")
-  btnBack.setAllCaps(false)
-  btnBack.setTextColor(c.btnText)
-  btnBack.setBackgroundColor(c.accent)
-  btnBack.setPadding(20, 10, 20, 10)
+  local btnBack = createStyledButton("Go Back", c.accent, c.btnText)
   btnBack.setOnClickListener(View.OnClickListener{
     onClick = function()
       stopAllAudio()
       dlg.dismiss()
     end
   })
-  header.addView(btnBack)
+  root.addView(btnBack)
 
-  local tvTitle = TextView(ctx)
-  tvTitle.setText(titleText)
-  tvTitle.setTextSize(19)
-  tvTitle.setTypeface(nil, Typeface.BOLD)
-  tvTitle.setTextColor(c.text)
-  tvTitle.setPadding(20, 0, 0, 0)
-  header.addView(tvTitle)
-
-  root.addView(header)
-
-  local scroll = ScrollView(ctx)
+  local scroll = ScrollView(service)
   local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
   scroll.setLayoutParams(slp)
 
-  local body = LinearLayout(ctx)
+  local body = LinearLayout(service)
   body.setOrientation(LinearLayout.VERTICAL)
   buildContentFn(body, c, dlg)
   scroll.addView(body)
@@ -640,7 +590,6 @@ local function showOverlayDialog(titleText, buildContentFn, onDismissFn)
   })
 
   dlg.setView(root)
-  attachWindowOverlay(dlg)
   dlg.show()
   return dlg
 end
@@ -674,7 +623,7 @@ local SURAH_NAMES = {
 -- Tafseer Viewer
 local function openTafseerDialog(verseKey, surahName)
   showOverlayDialog("Tafseer - " .. surahName .. " (" .. verseKey .. ")", function(body, c)
-    local statusTv = TextView(ctx)
+    local statusTv = TextView(service)
     statusTv.setText("Loading Tafseer...")
     statusTv.setTextSize(savedFontSize)
     statusTv.setTextColor(c.text)
@@ -720,86 +669,40 @@ local function openQuranReader(titleLabel, ayahsList, startIndex)
   local showingTranslation = false
 
   showOverlayDialog(titleLabel, function(body, c)
-    local topBar = LinearLayout(ctx)
-    topBar.setOrientation(LinearLayout.HORIZONTAL)
-
-    local btnJump = Button(ctx)
-    btnJump.setText("Go to Ayat (" .. currentIndex .. "/" .. #ayahsList .. ")")
-    btnJump.setAllCaps(false)
-    btnJump.setTextColor(c.btnText)
-    btnJump.setBackgroundColor(c.accent)
-    local jlp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-    jlp.setMargins(0, 0, 8, 0)
-    btnJump.setLayoutParams(jlp)
-
-    local btnMode = Button(ctx)
-    btnMode.setText("Mode: Continuous")
-    btnMode.setAllCaps(false)
-    btnMode.setTextColor(c.text)
-    btnMode.setBackgroundColor(c.card)
-    local mlp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-    mlp.setMargins(8, 0, 0, 0)
-    btnMode.setLayoutParams(mlp)
-
-    topBar.addView(btnJump)
-    topBar.addView(btnMode)
-    body.addView(topBar)
-
     local audioCard = createCardContainer(c)
-    local audioStatus = TextView(ctx)
+    local audioStatus = TextView(service)
     audioStatus.setText("Audio Ready")
     audioStatus.setTextColor(c.subtext)
     audioStatus.setTextSize(14)
     audioCard.addView(audioStatus)
 
-    local ctrlRow = LinearLayout(ctx)
-    ctrlRow.setOrientation(LinearLayout.HORIZONTAL)
-    ctrlRow.setPadding(0, 12, 0, 0)
+    local btnPlay = createStyledButton("Play Tilawat & Translation", c.accent, c.btnText)
+    local btnStop = createStyledButton("Stop Audio", c.bg, c.text)
+    local btnSpeed = createStyledButton("Playback Speed: " .. tostring(currentSpeed) .. "x", c.bg, c.text)
+    local btnMode = createStyledButton("Auto-Play Mode: Continuous", c.bg, c.text)
+    local btnJump = createStyledButton("Go to Ayat (" .. currentIndex .. "/" .. #ayahsList .. ")", c.bg, c.text)
 
-    local btnPlay = Button(ctx)
-    btnPlay.setText("Play")
-    btnPlay.setAllCaps(false)
-    btnPlay.setBackgroundColor(c.accent)
-    btnPlay.setTextColor(c.btnText)
-
-    local btnStop = Button(ctx)
-    btnStop.setText("Stop")
-    btnStop.setAllCaps(false)
-    btnStop.setBackgroundColor(c.bg)
-    btnStop.setTextColor(c.text)
-
-    local btnSpeed = Button(ctx)
-    btnSpeed.setText("Speed: " .. tostring(currentSpeed) .. "x")
-    btnSpeed.setAllCaps(false)
-    btnSpeed.setBackgroundColor(c.bg)
-    btnSpeed.setTextColor(c.text)
-
-    local clp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-    clp.setMargins(4, 0, 4, 0)
-    btnPlay.setLayoutParams(clp)
-    btnStop.setLayoutParams(clp)
-    btnSpeed.setLayoutParams(clp)
-
-    ctrlRow.addView(btnPlay)
-    ctrlRow.addView(btnStop)
-    ctrlRow.addView(btnSpeed)
-    audioCard.addView(ctrlRow)
+    audioCard.addView(btnPlay)
+    audioCard.addView(btnStop)
+    audioCard.addView(btnSpeed)
+    audioCard.addView(btnMode)
+    audioCard.addView(btnJump)
     body.addView(audioCard)
 
     local card = createCardContainer(c)
-    local tvMeta = TextView(ctx)
+    local tvMeta = TextView(service)
     tvMeta.setTextSize(15)
     tvMeta.setTextColor(c.accent)
     tvMeta.setTypeface(nil, Typeface.BOLD)
     card.addView(tvMeta)
 
-    local tvContent = TextView(ctx)
+    local tvContent = TextView(service)
     tvContent.setTextSize(savedFontSize + 2)
     tvContent.setTextColor(c.text)
     tvContent.setPadding(0, 16, 0, 16)
     card.addView(tvContent)
 
-    local btnSwipeLang = createStyledButton("Swipe: Show Urdu Translation", c.bg, c.text)
+    local btnSwipeLang = createStyledButton("Switch to Urdu Translation", c.bg, c.text)
     card.addView(btnSwipeLang)
 
     local btnTafseer = createStyledButton("View Tafseer", c.accent, c.btnText)
@@ -807,60 +710,19 @@ local function openQuranReader(titleLabel, ayahsList, startIndex)
       btnTafseer.setVisibility(View.GONE)
     end
     card.addView(btnTafseer)
-
     body.addView(card)
 
-    local navRow = LinearLayout(ctx)
-    navRow.setOrientation(LinearLayout.HORIZONTAL)
+    local btnPrev = createStyledButton("Previous Ayah", c.card, c.text)
+    local btnNext = createStyledButton("Next Ayah", c.accent, c.btnText)
+    local btnCopy = createStyledButton("Copy Ayah", c.card, c.text)
+    local btnShare = createStyledButton("Share Ayah", c.card, c.text)
+    local btnBookmark = createStyledButton("Save to Bookmarks", c.card, c.text)
 
-    local btnPrev = Button(ctx)
-    btnPrev.setText("Previous Ayah")
-    btnPrev.setAllCaps(false)
-    btnPrev.setBackgroundColor(c.card)
-    btnPrev.setTextColor(c.text)
-
-    local btnNext = Button(ctx)
-    btnNext.setText("Next Ayah")
-    btnNext.setAllCaps(false)
-    btnNext.setBackgroundColor(c.accent)
-    btnNext.setTextColor(c.btnText)
-
-    local nlp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-    nlp.setMargins(6, 10, 6, 10)
-    btnPrev.setLayoutParams(nlp)
-    btnNext.setLayoutParams(nlp)
-    navRow.addView(btnPrev)
-    navRow.addView(btnNext)
-    body.addView(navRow)
-
-    local actRow = LinearLayout(ctx)
-    actRow.setOrientation(LinearLayout.HORIZONTAL)
-
-    local btnCopy = Button(ctx)
-    btnCopy.setText("Copy")
-    btnCopy.setAllCaps(false)
-    btnCopy.setBackgroundColor(c.card)
-    btnCopy.setTextColor(c.text)
-
-    local btnShare = Button(ctx)
-    btnShare.setText("Share")
-    btnShare.setAllCaps(false)
-    btnShare.setBackgroundColor(c.card)
-    btnShare.setTextColor(c.text)
-
-    local btnBookmark = Button(ctx)
-    btnBookmark.setText("Bookmark")
-    btnBookmark.setAllCaps(false)
-    btnBookmark.setBackgroundColor(c.card)
-    btnBookmark.setTextColor(c.text)
-
-    btnCopy.setLayoutParams(nlp)
-    btnShare.setLayoutParams(nlp)
-    btnBookmark.setLayoutParams(nlp)
-    actRow.addView(btnCopy)
-    actRow.addView(btnShare)
-    actRow.addView(btnBookmark)
-    body.addView(actRow)
+    body.addView(btnPrev)
+    body.addView(btnNext)
+    body.addView(btnCopy)
+    body.addView(btnShare)
+    body.addView(btnBookmark)
 
     local function updateView()
       local item = ayahsList[currentIndex]
@@ -869,10 +731,10 @@ local function openQuranReader(titleLabel, ayahsList, startIndex)
       tvMeta.setText(item.surahName .. " | Ayah " .. tostring(item.numberInSurah) .. " (Global #" .. tostring(item.number) .. ")")
       if showingTranslation then
         tvContent.setText(item.urdu)
-        btnSwipeLang.setText("Swipe: Show Arabic Text")
+        btnSwipeLang.setText("Switch to Arabic Text")
       else
         tvContent.setText(item.arabic)
-        btnSwipeLang.setText("Swipe: Show Urdu Translation")
+        btnSwipeLang.setText("Switch to Urdu Translation")
       end
       editor.putString("last_read_label", item.surahName .. " - Ayah " .. tostring(item.numberInSurah)).apply()
     end
@@ -962,7 +824,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex)
           end
         end
         currentSpeed = nextSp
-        btnSpeed.setText("Speed: " .. tostring(currentSpeed) .. "x")
+        btnSpeed.setText("Playback Speed: " .. tostring(currentSpeed) .. "x")
         pcall(function()
           if mediaPlayer ~= nil and mediaPlayer.isPlaying() and Build.VERSION.SDK_INT >= 23 then
             local sp = mediaPlayer.getPlaybackParams()
@@ -977,41 +839,38 @@ local function openQuranReader(titleLabel, ayahsList, startIndex)
       onClick = function()
         if autoPlayMode == "continuous" then
           autoPlayMode = "repeat"
-          btnMode.setText("Mode: Repeat Ayah")
+          btnMode.setText("Auto-Play Mode: Repeat Ayah")
         elseif autoPlayMode == "repeat" then
           autoPlayMode = "stop"
-          btnMode.setText("Mode: Stop After Ayah")
+          btnMode.setText("Auto-Play Mode: Stop After Ayah")
         else
           autoPlayMode = "continuous"
-          btnMode.setText("Mode: Continuous")
+          btnMode.setText("Auto-Play Mode: Continuous")
         end
       end
     })
 
     btnJump.setOnClickListener(View.OnClickListener{
       onClick = function()
-        local input = EditText(ctx)
+        local input = EditText(service)
         input.setHint("Enter Ayah number (1 - " .. #ayahsList .. ")")
         input.setInputType(2)
-        local jDlg = AlertDialog.Builder(ctx)
-          .setTitle("Go to Ayat")
-          .setView(input)
-          .setPositiveButton("Go", DialogInterface.OnClickListener{
-            onClick = function()
-              local num = tonumber(input.getText().toString())
-              if num and num >= 1 and num <= #ayahsList then
-                stopAllAudio()
-                currentIndex = math.floor(num)
-                showingTranslation = false
-                updateView()
-              else
-                showToast("Invalid Ayah number")
-              end
+        local jDlg = newJieshuoDialog("Go to Ayat")
+        jDlg.setView(input)
+        jDlg.setPositiveButton("Go", DialogInterface.OnClickListener{
+          onClick = function()
+            local num = tonumber(input.getText().toString())
+            if num and num >= 1 and num <= #ayahsList then
+              stopAllAudio()
+              currentIndex = math.floor(num)
+              showingTranslation = false
+              updateView()
+            else
+              showToast("Invalid Ayah number")
             end
-          })
-          .setNegativeButton("Cancel", nil)
-          .create()
-        attachWindowOverlay(jDlg)
+          end
+        })
+        jDlg.setNegativeButton("Cancel", nil)
         jDlg.show()
       end
     })
@@ -1156,7 +1015,7 @@ local function openHolyQuranMenu()
   showOverlayDialog("Holy Quran", function(body, c)
     local lastRead = prefs.getString("last_read_label", "")
     if lastRead ~= "" then
-      local lrTv = TextView(ctx)
+      local lrTv = TextView(service)
       lrTv.setText("Last Read: " .. lastRead)
       lrTv.setTextColor(c.accent)
       lrTv.setTextSize(15)
@@ -1164,16 +1023,15 @@ local function openHolyQuranMenu()
       body.addView(lrTv)
     end
 
-    local lblQari = TextView(ctx)
+    local lblQari = TextView(service)
     lblQari.setText("Select Qari (Reciter):")
     lblQari.setTextColor(c.text)
     body.addView(lblQari)
 
     local qariIds = {"ar.alafasy", "ar.abdulbasitmurattal", "ar.abdulsamad", "ar.husary", "ar.minshawi", "ar.saoodshuraym", "ar.mahermuaiqly", "ar.ahmedajamy"}
     local qariNames = {"Mishary Rashid Alafasy", "Abdul Basit (Murattal)", "Abdul Basit (Mujawwad)", "Mahmoud Khalil Al-Husary", "Mohamed Siddiq Al-Minshawi", "Saud Al-Shuraim", "Maher Al-Muaiqly", "Ahmed Al-Ajmy"}
-    local spQari = Spinner(ctx)
-    local qAdapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, qariNames)
-    spQari.setAdapter(qAdapter)
+    local spQari = Spinner(service)
+    spQari.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, qariNames))
     for i, id in ipairs(qariIds) do
       if id == savedQari then spQari.setSelection(i - 1) end
     end
@@ -1186,13 +1044,13 @@ local function openHolyQuranMenu()
     })
     body.addView(spQari)
 
-    local lblSurah = TextView(ctx)
+    local lblSurah = TextView(service)
     lblSurah.setText("\nSelect Surah:")
     lblSurah.setTextColor(c.text)
     body.addView(lblSurah)
 
-    local spSurah = Spinner(ctx)
-    spSurah.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, SURAH_NAMES))
+    local spSurah = Spinner(service)
+    spSurah.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, SURAH_NAMES))
     body.addView(spSurah)
 
     local btnOpenSurah = createStyledButton("Open Selected Surah", c.accent, c.btnText)
@@ -1203,15 +1061,15 @@ local function openHolyQuranMenu()
     })
     body.addView(btnOpenSurah)
 
-    local lblPara = TextView(ctx)
+    local lblPara = TextView(service)
     lblPara.setText("\nSelect Para (Juz 1 - 30):")
     lblPara.setTextColor(c.text)
     body.addView(lblPara)
 
     local paraList = {}
     for i = 1, 30 do table.insert(paraList, "Para / Juz " .. tostring(i)) end
-    local spPara = Spinner(ctx)
-    spPara.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, paraList))
+    local spPara = Spinner(service)
+    spPara.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, paraList))
     body.addView(spPara)
 
     local btnOpenPara = createStyledButton("Open Selected Para", c.card, c.text)
@@ -1222,13 +1080,13 @@ local function openHolyQuranMenu()
     })
     body.addView(btnOpenPara)
 
-    local lblSearch = TextView(ctx)
+    local lblSearch = TextView(service)
     lblSearch.setText("\nSearch in Quran (English / Arabic):")
     lblSearch.setTextColor(c.text)
     body.addView(lblSearch)
 
-    local etSearch = EditText(ctx)
-    etSearch.setHint("e.g. patience, mercy, Allah, صبر")
+    local etSearch = EditText(service)
+    etSearch.setHint("e.g. patience, mercy, Allah")
     body.addView(etSearch)
 
     local btnSearch = createStyledButton("Search Quran", c.accent, c.btnText)
@@ -1264,7 +1122,7 @@ local function openHolyQuranMenu()
               local sNum = sObj.getInt("number")
               local aNum = m.getInt("numberInSurah")
               local card = createCardContainer(sc)
-              local tv = TextView(ctx)
+              local tv = TextView(service)
               tv.setText((SURAH_NAMES[sNum] or sObj.getString("englishName")) .. " - Ayah " .. aNum .. "\n\n" .. m.getString("text"))
               tv.setTextColor(sc.text)
               tv.setTextSize(16)
@@ -1300,11 +1158,11 @@ local function openHadithSection()
     local bookNames = {}
     for _, b in ipairs(books) do table.insert(bookNames, b.name) end
 
-    local spBook = Spinner(ctx)
-    spBook.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, bookNames))
+    local spBook = Spinner(service)
+    spBook.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, bookNames))
     body.addView(spBook)
 
-    local etNum = EditText(ctx)
+    local etNum = EditText(service)
     etNum.setHint("Enter Hadith Number (e.g. 1)")
     etNum.setInputType(2)
     body.addView(etNum)
@@ -1315,7 +1173,7 @@ local function openHadithSection()
     local function loadHadithViewer(bookIdx, hNum)
       local b = books[bookIdx]
       showOverlayDialog(b.name .. " - Hadith #" .. tostring(hNum), function(hBody, hc)
-        local tvText = TextView(ctx)
+        local tvText = TextView(service)
         tvText.setText("Loading Hadith...")
         tvText.setTextSize(savedFontSize)
         tvText.setTextColor(hc.text)
@@ -1365,27 +1223,10 @@ local function openHadithSection()
         })
         hBody.addView(btnStopTts)
 
-        local navRow = LinearLayout(ctx)
-        navRow.setOrientation(LinearLayout.HORIZONTAL)
-        local btnP = Button(ctx)
-        btnP.setText("Previous")
-        btnP.setAllCaps(false)
-        btnP.setBackgroundColor(hc.card)
-        btnP.setTextColor(hc.text)
-
-        local btnN = Button(ctx)
-        btnN.setText("Next")
-        btnN.setAllCaps(false)
-        btnN.setBackgroundColor(hc.accent)
-        btnN.setTextColor(hc.btnText)
-
-        local lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
-        lp.setMargins(6, 10, 6, 10)
-        btnP.setLayoutParams(lp)
-        btnN.setLayoutParams(lp)
-        navRow.addView(btnP)
-        navRow.addView(btnN)
-        hBody.addView(navRow)
+        local btnP = createStyledButton("Previous Hadith", hc.card, hc.text)
+        local btnN = createStyledButton("Next Hadith", hc.accent, hc.btnText)
+        hBody.addView(btnP)
+        hBody.addView(btnN)
 
         btnP.setOnClickListener(View.OnClickListener{
           onClick = function()
@@ -1474,14 +1315,14 @@ local function openKalimasAndNamaz()
   showOverlayDialog("6 Kalimas & Namaz Guide", function(body, c)
     for _, k in ipairs(kalimas) do
       local card = createCardContainer(c)
-      local tvT = TextView(ctx)
+      local tvT = TextView(service)
       tvT.setText(k.title)
       tvT.setTextColor(c.accent)
       tvT.setTextSize(17)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvB = TextView(ctx)
+      local tvB = TextView(service)
       tvB.setText("\n" .. k.ar .. "\n\n" .. k.ur)
       tvB.setTextColor(c.text)
       tvB.setTextSize(savedFontSize)
@@ -1515,14 +1356,14 @@ local function openMasnoonDuain()
   showOverlayDialog("Masnoon Duain", function(body, c)
     for _, d in ipairs(duas) do
       local card = createCardContainer(c)
-      local tvT = TextView(ctx)
+      local tvT = TextView(service)
       tvT.setText(d.title)
       tvT.setTextColor(c.accent)
       tvT.setTextSize(17)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvB = TextView(ctx)
+      local tvB = TextView(service)
       tvB.setText("\n" .. d.ar .. "\n\n" .. d.ur)
       tvB.setTextColor(c.text)
       tvB.setTextSize(savedFontSize)
@@ -1555,7 +1396,7 @@ local function openAsmaUlHusna()
   showOverlayDialog("Asma-ul-Husna", function(body, c)
     for _, n in ipairs(names) do
       local card = createCardContainer(c)
-      local tv = TextView(ctx)
+      local tv = TextView(service)
       tv.setText(n)
       tv.setTextColor(c.text)
       tv.setTextSize(savedFontSize)
@@ -1568,12 +1409,12 @@ end
 -- Live Prayer Times
 local function openPrayerTimes()
   showOverlayDialog("Live Prayer Times", function(body, c)
-    local etCity = EditText(ctx)
+    local etCity = EditText(service)
     etCity.setText(savedCity)
-    etCity.setHint("City (e.g. Faisalabad, Rajanpur, Lahore)")
+    etCity.setHint("City (e.g. Rajanpur, Faisalabad, Lahore)")
     body.addView(etCity)
 
-    local etCountry = EditText(ctx)
+    local etCountry = EditText(service)
     etCountry.setText(savedCountry)
     etCountry.setHint("Country (e.g. Pakistan)")
     body.addView(etCountry)
@@ -1581,7 +1422,7 @@ local function openPrayerTimes()
     local btnFetch = createStyledButton("Get Prayer Times", c.accent, c.btnText)
     body.addView(btnFetch)
 
-    local tvResult = TextView(ctx)
+    local tvResult = TextView(service)
     tvResult.setText("Loading timings for " .. savedCity .. "...")
     tvResult.setTextColor(c.text)
     tvResult.setTextSize(savedFontSize)
@@ -1621,7 +1462,7 @@ local function openPrayerTimes()
       onClick = function()
         savedCity = etCity.getText().toString():match("^%s*(.-)%s*$")
         savedCountry = etCountry.getText().toString():match("^%s*(.-)%s*$")
-        if savedCity == "" then savedCity = "Faisalabad" end
+        if savedCity == "" then savedCity = "Rajanpur" end
         if savedCountry == "" then savedCountry = "Pakistan" end
         editor.putString("city", savedCity).putString("country", savedCountry).apply()
         fetchTimes(savedCity, savedCountry)
@@ -1636,11 +1477,11 @@ end
 local function openDigitalTasbeeh()
   showOverlayDialog("Digital Tasbeeh Counter", function(body, c)
     local presets = {"SubhanAllah", "Alhamdulillah", "Allahu Akbar", "Astaghfirullah", "Durood Sharif"}
-    local spPreset = Spinner(ctx)
-    spPreset.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, presets))
+    local spPreset = Spinner(service)
+    spPreset.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, presets))
     body.addView(spPreset)
 
-    local tvDisplay = TextView(ctx)
+    local tvDisplay = TextView(service)
     tvDisplay.setText(tasbeehTitle .. "\nCount: " .. tostring(tasbeehCount) .. " / " .. tostring(tasbeehTarget))
     tvDisplay.setTextSize(24)
     tvDisplay.setTypeface(nil, Typeface.BOLD)
@@ -1666,7 +1507,7 @@ local function openDigitalTasbeeh()
         editor.putInt("tasbeeh_count", tasbeehCount).apply()
         tvDisplay.setText(tasbeehTitle .. "\nCount: " .. tostring(tasbeehCount) .. " / " .. tostring(tasbeehTarget))
         pcall(function()
-          local vib = ctx.getSystemService(Context.VIBRATOR_SERVICE)
+          local vib = service.getSystemService(Context.VIBRATOR_SERVICE)
           if vib then
             if tasbeehCount == tasbeehTarget or tasbeehCount == 100 then
               vib.vibrate(250)
@@ -1714,7 +1555,7 @@ local function openBookmarksMenu()
   showOverlayDialog("My Bookmarks", function(body, c)
     local arr = getBookmarks()
     if arr.length() == 0 then
-      local tvEmpty = TextView(ctx)
+      local tvEmpty = TextView(service)
       tvEmpty.setText("No bookmarks saved yet. Use the Bookmark button while reading Quran, Hadith, or Duas.")
       tvEmpty.setTextColor(c.subtext)
       tvEmpty.setTextSize(16)
@@ -1725,14 +1566,14 @@ local function openBookmarksMenu()
     for i = arr.length() - 1, 0, -1 do
       local obj = arr.getJSONObject(i)
       local card = createCardContainer(c)
-      local tvT = TextView(ctx)
+      local tvT = TextView(service)
       tvT.setText("[" .. obj.optString("category", "Saved") .. "] " .. obj.optString("title", ""))
       tvT.setTextColor(c.accent)
       tvT.setTextSize(16)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvC = TextView(ctx)
+      local tvC = TextView(service)
       tvC.setText("\n" .. obj.optString("content", ""))
       tvC.setTextColor(c.text)
       tvC.setTextSize(savedFontSize)
@@ -1760,35 +1601,35 @@ end
 -- Settings Section
 local function openSettings()
   showOverlayDialog("Settings", function(body, c)
-    local lblTr = TextView(ctx)
+    local lblTr = TextView(service)
     lblTr.setText("Select Urdu Translator:")
     lblTr.setTextColor(c.text)
     body.addView(lblTr)
 
     local trIds = {"ur.jalandhry", "ur.maududi", "ur.ahmedali", "ur.qadri", "ur.junagarhi"}
     local trNames = {"Fateh Muhammad Jalandhry", "Abul A'la Maududi", "Ahmed Ali", "Tahir ul Qadri", "Muhammad Junagarhi"}
-    local spTr = Spinner(ctx)
-    spTr.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, trNames))
+    local spTr = Spinner(service)
+    spTr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, trNames))
     for i, id in ipairs(trIds) do
       if id == savedTranslator then spTr.setSelection(i - 1) end
     end
     body.addView(spTr)
 
-    local lblUrVoice = TextView(ctx)
+    local lblUrVoice = TextView(service)
     lblUrVoice.setText("\nUrdu Translation Audio Voice:")
     lblUrVoice.setTextColor(c.text)
     body.addView(lblUrVoice)
 
     local voiceIds = {"mp3", "tts"}
     local voiceNames = {"Human Voice (Shamshad Ali Khan MP3)", "Selected Translator Voice (Urdu TTS)"}
-    local spUrVoice = Spinner(ctx)
-    spUrVoice.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, voiceNames))
+    local spUrVoice = Spinner(service)
+    spUrVoice.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, voiceNames))
     for i, id in ipairs(voiceIds) do
       if id == savedUrduAudioMode then spUrVoice.setSelection(i - 1) end
     end
     body.addView(spUrVoice)
 
-    local lblTaf = TextView(ctx)
+    local lblTaf = TextView(service)
     lblTaf.setText("\nSelect Urdu Tafseer:")
     lblTaf.setTextColor(c.text)
     body.addView(lblTaf)
@@ -1802,14 +1643,14 @@ local function openSettings()
       "Tafseer-e-Ahsan-ul-Bayan (Hafiz Salahuddin Yusuf)",
       "Tazkirul Quran (Maulana Wahiduddin Khan)"
     }
-    local spTaf = Spinner(ctx)
-    spTaf.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, tafNames))
+    local spTaf = Spinner(service)
+    spTaf.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, tafNames))
     for i, id in ipairs(tafIds) do
       if id == savedTafseer then spTaf.setSelection(i - 1) end
     end
     body.addView(spTaf)
 
-    local lblMode = TextView(ctx)
+    local lblMode = TextView(service)
     lblMode.setText("\nQuran Playback and Tafseer Mode:")
     lblMode.setTextColor(c.text)
     body.addView(lblMode)
@@ -1820,22 +1661,22 @@ local function openSettings()
       "Arabic Tilawat + Urdu Translation",
       "Arabic Tilawat + Urdu Translation + Tafseer"
     }
-    local spMode = Spinner(ctx)
-    spMode.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, modeNames))
+    local spMode = Spinner(service)
+    spMode.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, modeNames))
     for i, id in ipairs(modeIds) do
       if id == savedPlaybackMode then spMode.setSelection(i - 1) end
     end
     body.addView(spMode)
 
-    local lblTheme = TextView(ctx)
+    local lblTheme = TextView(service)
     lblTheme.setText("\nApp Theme:")
     lblTheme.setTextColor(c.text)
     body.addView(lblTheme)
 
     local themeIds = {"dark", "light"}
     local themeNames = {"Dark Mode", "Light Mode"}
-    local spTheme = Spinner(ctx)
-    spTheme.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, themeNames))
+    local spTheme = Spinner(service)
+    spTheme.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, themeNames))
     if savedTheme == "light" then spTheme.setSelection(1) else spTheme.setSelection(0) end
     body.addView(spTheme)
 
@@ -1860,7 +1701,7 @@ local function openSettings()
     body.addView(btnSave)
 
     local devCard = createCardContainer(c)
-    local devTv = TextView(ctx)
+    local devTv = TextView(service)
     devTv.setText("Developer Info and Community\n\nDeveloped by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION .. "\nTelegram: Farhan Tech Lab")
     devTv.setTextColor(c.text)
     devTv.setTextSize(15)
@@ -1893,36 +1734,28 @@ end
 -- Main Home Screen
 local function showMainMenu()
   local c = getColors()
-  local dlg = AlertDialog.Builder(ctx).create()
+  local dlg = newJieshuoDialog(APP_NAME)
 
-  local root = LinearLayout(ctx)
+  local root = LinearLayout(service)
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
-  root.setPadding(32, 32, 32, 32)
+  root.setPadding(28, 28, 28, 28)
 
-  local tvNotice = TextView(ctx)
+  local tvNotice = TextView(service)
   tvNotice.setText("Join Telegram channel Farhan Tech Lab for latest plugin updates")
   tvNotice.setTextColor(c.accent)
   tvNotice.setTextSize(14)
-  tvNotice.setPadding(0, 0, 0, 12)
+  tvNotice.setPadding(0, 0, 0, 14)
   tvNotice.setOnClickListener(View.OnClickListener{
     onClick = function() openUrl(TELEGRAM_URL) end
   })
   root.addView(tvNotice)
 
-  local tvHeader = TextView(ctx)
-  tvHeader.setText(APP_NAME)
-  tvHeader.setTextSize(24)
-  tvHeader.setTypeface(nil, Typeface.BOLD)
-  tvHeader.setTextColor(c.text)
-  tvHeader.setPadding(0, 4, 0, 20)
-  root.addView(tvHeader)
-
-  local scroll = ScrollView(ctx)
+  local scroll = ScrollView(service)
   local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
   scroll.setLayoutParams(slp)
 
-  local menuList = LinearLayout(ctx)
+  local menuList = LinearLayout(service)
   menuList.setOrientation(LinearLayout.VERTICAL)
 
   local items = {
@@ -1963,7 +1796,6 @@ local function showMainMenu()
   root.addView(scroll)
 
   dlg.setView(root)
-  attachWindowOverlay(dlg)
   dlg.show()
 
   if not updateCheckedOnBoot then

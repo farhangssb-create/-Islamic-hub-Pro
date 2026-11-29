@@ -2620,4 +2620,221 @@ local function openSettings()
     lblUrVoice.setTextColor(c.text)
     body.addView(lblUrVoice)
 
-    local voiceIds = {"mp3",
+    local voiceIds = {"mp3", "tts"}
+    local voiceNames = {"Human Voice (Jalandhry MP3 / TTS for others)", "Selected Translator Voice (Urdu TTS)"}
+    local spUrVoice = Spinner(service)
+    spUrVoice.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, voiceNames))
+    for i, id in ipairs(voiceIds) do
+      if id == savedUrduAudioMode then spUrVoice.setSelection(i - 1) end
+    end
+    body.addView(spUrVoice)
+
+    local lblTaf = TextView(service)
+    lblTaf.setText("\nSelect Urdu Tafseer:")
+    lblTaf.setTextColor(c.text)
+    body.addView(lblTaf)
+
+    local tafIds = {"ur-tafsir-ibn-kathir", "ur-tafsir-bayan-ul-quran", "ur-tazkirul-quran"}
+    local tafNames = {
+      "Tafseer Ibn-e-Kaseer (Urdu)",
+      "Bayan-ul-Quran (Dr. Israr Ahmad)",
+      "Tazkirul Quran (Maulana Wahiduddin Khan)"
+    }
+    local spTaf = Spinner(service)
+    spTaf.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, tafNames))
+    for i, id in ipairs(tafIds) do
+      if id == savedTafseer then spTaf.setSelection(i - 1) end
+    end
+    body.addView(spTaf)
+
+    local lblMode = TextView(service)
+    lblMode.setText("\nQuran Playback and Tafseer Mode:")
+    lblMode.setTextColor(c.text)
+    body.addView(lblMode)
+
+    local modeIds = {"ar", "ar_ur", "ar_ur_tafseer"}
+    local modeNames = {
+      "Arabic Tilawat Only",
+      "Arabic Tilawat + Urdu Translation",
+      "Arabic Tilawat + Urdu Translation + Tafseer"
+    }
+    local spMode = Spinner(service)
+    spMode.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, modeNames))
+    for i, id in ipairs(modeIds) do
+      if id == savedPlaybackMode then spMode.setSelection(i - 1) end
+    end
+    body.addView(spMode)
+
+    local lblAsr = TextView(service)
+    lblAsr.setText("\nAsr Prayer Calculation Method:")
+    lblAsr.setTextColor(c.text)
+    body.addView(lblAsr)
+
+    local asrSchools = {1, 0}
+    local asrNames = {"Hanafi (Standard Pakistan / India)", "Shafi / Maliki / Hanbali"}
+    local spAsr = Spinner(service)
+    spAsr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, asrNames))
+    if savedAsrSchool == 0 then spAsr.setSelection(1) else spAsr.setSelection(0) end
+    body.addView(spAsr)
+
+    local lblFont = TextView(service)
+    lblFont.setText("\nText Font Size:")
+    lblFont.setTextColor(c.text)
+    body.addView(lblFont)
+
+    local fontSizes = {16, 19, 22, 26}
+    local fontLabels = {"Small (16)", "Medium (19)", "Large (22)", "Extra Large (26)"}
+    local spFont = Spinner(service)
+    spFont.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, fontLabels))
+    for i, sz in ipairs(fontSizes) do
+      if sz == savedFontSize then spFont.setSelection(i - 1) end
+    end
+    body.addView(spFont)
+
+    local lblTheme = TextView(service)
+    lblTheme.setText("\nApp Theme:")
+    lblTheme.setTextColor(c.text)
+    body.addView(lblTheme)
+
+    local themeIds = {"dark", "light"}
+    local themeNames = {"Dark Mode", "Light Mode"}
+    local spTheme = Spinner(service)
+    spTheme.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, themeNames))
+    if savedTheme == "light" then spTheme.setSelection(1) else spTheme.setSelection(0) end
+    body.addView(spTheme)
+
+    local btnSave = createStyledButton("Save Settings", c.accent, c.btnText)
+    btnSave.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        savedTranslator = trIds[spTr.getSelectedItemPosition() + 1]
+        savedUrduAudioMode = voiceIds[spUrVoice.getSelectedItemPosition() + 1]
+        savedTafseer = tafIds[spTaf.getSelectedItemPosition() + 1]
+        savedPlaybackMode = modeIds[spMode.getSelectedItemPosition() + 1]
+        savedAsrSchool = asrSchools[spAsr.getSelectedItemPosition() + 1]
+        savedFontSize = fontSizes[spFont.getSelectedItemPosition() + 1]
+        savedTheme = themeIds[spTheme.getSelectedItemPosition() + 1]
+
+        editor.putString("translator", savedTranslator)
+          .putString("urdu_audio_mode", savedUrduAudioMode)
+          .putString("tafseer", savedTafseer)
+          .putString("playback_mode", savedPlaybackMode)
+          .putInt("asr_school", savedAsrSchool)
+          .putInt("font_size", savedFontSize)
+          .putString("theme", savedTheme)
+          .apply()
+        showToast("Settings Saved Successfully")
+      end
+    })
+    body.addView(btnSave)
+
+    local devCard = createCardContainer(c)
+    local devTv = TextView(service)
+    devTv.setText("Developer Info and Community\n\nDeveloped by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION .. "\nTelegram: Farhan Tech Lab")
+    devTv.setTextColor(c.text)
+    devTv.setTextSize(15)
+    devCard.addView(devTv)
+
+    local btnCheckUpd = createStyledButton("Check for Plugin Updates", c.accent, c.btnText)
+    btnCheckUpd.setOnClickListener(View.OnClickListener{
+      onClick = function() checkForUpdates(true) end
+    })
+    devCard.addView(btnCheckUpd)
+
+    local btnTg = createStyledButton("Join Telegram Channel (Farhan Tech Lab)", c.bg, c.text)
+    btnTg.setOnClickListener(View.OnClickListener{
+      onClick = function() openUrl(TELEGRAM_URL) end
+    })
+    devCard.addView(btnTg)
+
+    local btnWa = createStyledButton("WhatsApp Feedback", c.bg, c.text)
+    btnWa.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        openUrl("https://wa.me/" .. WHATSAPP_NUMBER .. "?text=" .. URLEncoder.encode("Assalam-o-Alaikum Hafiz Muhammad Farhan! Feedback regarding Islamic Hub Pro v" .. CURRENT_VERSION .. ":", "UTF-8"))
+      end
+    })
+    devCard.addView(btnWa)
+
+    body.addView(devCard)
+  end)
+end
+
+-- Main Home Screen
+local function showMainMenu()
+  local c = getColors()
+  local dlg = newJieshuoDialog(APP_NAME)
+
+  local root = LinearLayout(service)
+  root.setOrientation(LinearLayout.VERTICAL)
+  root.setBackgroundColor(c.bg)
+  root.setPadding(28, 28, 28, 28)
+
+  local tvNotice = TextView(service)
+  tvNotice.setText("Join Telegram channel Farhan Tech Lab for latest plugin updates")
+  tvNotice.setTextColor(c.accent)
+  tvNotice.setTextSize(14)
+  tvNotice.setPadding(0, 0, 0, 14)
+  tvNotice.setOnClickListener(View.OnClickListener{
+    onClick = function() openUrl(TELEGRAM_URL) end
+  })
+  root.addView(tvNotice)
+
+  local scroll = ScrollView(service)
+  local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
+  scroll.setLayoutParams(slp)
+
+  local menuList = LinearLayout(service)
+  menuList.setOrientation(LinearLayout.VERTICAL)
+
+  local items = {
+    {label = "Holy Quran", fn = openHolyQuranMenu},
+    {label = "Hadith Books (Sihah-e-Sittah)", fn = openHadithSection},
+    {label = "6 Kalimas & Namaz Guide", fn = openKalimasAndNamaz},
+    {label = "Masnoon Duain", fn = openMasnoonDuain},
+    {label = "99 Asma-ul-Husna", fn = openAsmaUlHusna},
+    {label = "Islamic Months & Dates", fn = openIslamicCalendarGuide},
+    {label = "Live Prayer Times & Qibla", fn = openPrayerTimes},
+    {label = "Zakat Calculator", fn = openZakatCalculator},
+    {label = "Digital Tasbeeh Counter", fn = openDigitalTasbeeh},
+    {label = "My Bookmarks", fn = openBookmarksMenu},
+    {label = "Settings", fn = openSettings}
+  }
+
+  for _, item in ipairs(items) do
+    local btn = createStyledButton(item.label, c.card, c.text)
+    btn.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        stopAllAudio()
+        local ok, err = pcall(item.fn)
+        if not ok then
+          showToast("Error: " .. tostring(err))
+        end
+      end
+    })
+    menuList.addView(btn)
+  end
+
+  local btnExit = createStyledButton("Close Plugin", c.accent, c.btnText)
+  btnExit.setOnClickListener(View.OnClickListener{
+    onClick = function()
+      stopAllAudio()
+      dlg.dismiss()
+    end
+  })
+  menuList.addView(btnExit)
+
+  scroll.addView(menuList)
+  root.addView(scroll)
+
+  dlg.setView(root)
+  dlg.show()
+
+  if not updateCheckedOnBoot then
+    updateCheckedOnBoot = true
+    checkForUpdates(false)
+  end
+end
+
+local okStart, errStart = pcall(showMainMenu)
+if not okStart then
+  showToast("Startup Error: " .. tostring(errStart))
+end

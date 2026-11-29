@@ -16,7 +16,7 @@ import "java.text.*"
 import "org.json.*"
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "3.3"
+local CURRENT_VERSION = "3.4"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_NUMBER = "923323424042"
@@ -34,7 +34,7 @@ local savedFontSize = prefs.getInt("font_size", 19)
 local savedTheme = prefs.getString("theme", "dark")
 local savedCity = prefs.getString("city", "Rajanpur")
 local savedCountry = prefs.getString("country", "Pakistan")
-local savedAsrSchool = prefs.getInt("asr_school", 1) -- 1 = Hanafi, 0 = Shafi
+local savedAsrSchool = prefs.getInt("asr_school", 1)
 
 -- Runtime State
 local mediaPlayer = nil
@@ -108,16 +108,28 @@ local function copyToClipboard(text, label)
   end)
 end
 
-local function shareText(text)
-  pcall(function()
+-- Direct Share on WhatsApp (with fallback chooser if WhatsApp is unavailable)
+local function shareOnWhatsApp(text)
+  local msg = tostring(text)
+  local sent = pcall(function()
     local intent = Intent(Intent.ACTION_SEND)
     intent.setType("text/plain")
-    intent.putExtra(Intent.EXTRA_TEXT, tostring(text))
+    intent.setPackage("com.whatsapp")
+    intent.putExtra(Intent.EXTRA_TEXT, msg)
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    local chooser = Intent.createChooser(intent, "Share via")
-    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    service.startActivity(chooser)
+    service.startActivity(intent)
   end)
+  if not sent then
+    pcall(function()
+      local intent = Intent(Intent.ACTION_SEND)
+      intent.setType("text/plain")
+      intent.putExtra(Intent.EXTRA_TEXT, msg)
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      local chooser = Intent.createChooser(intent, "Share on WhatsApp")
+      chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      service.startActivity(chooser)
+    end)
+  end
 end
 
 local function openUrl(urlStr)
@@ -162,7 +174,7 @@ local function httpGet(urlStr, callback)
         local conn = url.openConnection()
         conn.setConnectTimeout(12000)
         conn.setReadTimeout(15000)
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/3.3")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/3.4")
         local code = conn.getResponseCode()
         if code == 200 then
           local reader = BufferedReader(InputStreamReader(conn.getInputStream(), "UTF-8"))
@@ -191,7 +203,7 @@ local function httpGet(urlStr, callback)
   }).start()
 end
 
--- Audio & TTS Engine
+-- Audio & Dual-Language TTS Engine
 local function stopAllAudio()
   isPlayingAudio = false
   ttsDoneCallback = nil
@@ -223,7 +235,6 @@ local function initTTS(onReady)
         if status == TextToSpeech.SUCCESS then
           ttsReady = true
           pcall(function()
-            ttsEngine.setLanguage(Locale("ur", "PK"))
             ttsEngine.setOnUtteranceCompletedListener(TextToSpeech.OnUtteranceCompletedListener{
               onUtteranceCompleted = function(uttId)
                 Handler(Looper.getMainLooper()).post(Runnable{
@@ -240,27 +251,50 @@ local function initTTS(onReady)
           if onReady then onReady() end
         else
           ttsReady = false
-          showToast("Urdu TTS engine not available on this device")
+          showToast("TTS engine not available on this device")
         end
       end
     })
   end)
 end
 
-local function speakUrduTTS(text, onComplete)
+local function speakWithLocale(text, langCode, countryCode, onComplete)
   stopAllAudio()
   initTTS(function()
     if not ttsReady then return end
     isPlayingAudio = true
     ttsDoneCallback = onComplete
     pcall(function()
-      ttsEngine.setLanguage(Locale("ur", "PK"))
+      ttsEngine.setLanguage(Locale(langCode, countryCode))
       ttsEngine.setSpeechRate(currentSpeed)
       local map = HashMap()
       map.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "islamic_hub_utt")
       ttsEngine.speak(tostring(text), TextToSpeech.QUEUE_FLUSH, map)
     end)
   end)
+end
+
+local function speakUrduTTS(text, onComplete)
+  speakWithLocale(text, "ur", "PK", onComplete)
+end
+
+-- Speaks Arabic first in Arabic voice, then Urdu in Urdu voice with clean 200ms switch buffer
+local function speakArabicThenUrdu(arabicText, urduText, onAllDone)
+  local ar = tostring(arabicText or ""):match("^%s*(.-)%s*$")
+  local ur = tostring(urduText or ""):match("^%s*(.-)%s*$")
+  if ar ~= "" and ur ~= "" then
+    speakWithLocale(ar, "ar", "SA", function()
+      Handler(Looper.getMainLooper()).postDelayed(Runnable{
+        run = function()
+          speakWithLocale(ur, "ur", "PK", onAllDone)
+        end
+      }, 200)
+    end)
+  elseif ar ~= "" then
+    speakWithLocale(ar, "ar", "SA", onAllDone)
+  elseif ur ~= "" then
+    speakWithLocale(ur, "ur", "PK", onAllDone)
+  end
 end
 
 local function playAudioUrl(urlStr, onComplete, onError)
@@ -737,7 +771,6 @@ local function openTafseerDialog(surahNum, ayahNum, surahName)
           end
         end
 
-        -- Fallback to Tafsir Ibn Kathir Urdu if selected tafseer is missing for this Ayah
         local fallbackUrl = "https://cdn.jsdelivr.net/gh/spa5k/tafsir_api@main/tafsir/ur-tafsir-ibn-kathir/" .. tostring(surahNum) .. "/" .. tostring(ayahNum) .. ".json"
         httpGet(fallbackUrl, function(fbRes)
           if fbRes then
@@ -769,12 +802,17 @@ local function openTafseerDialog(surahNum, ayahNum, surahName)
   end)
 end
 
--- Quran Reader (with Resume Saving)
+-- Forward declaration for Surah navigation
+local fetchSurahAndOpen
+
+-- Quran Reader (with Bismillah, Resume, Direct WhatsApp Share & Next/Prev Surah)
 local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
   local currentIndex = startIndex or 1
+  if currentIndex < 1 then currentIndex = 1 end
+  if currentIndex > #ayahsList then currentIndex = #ayahsList end
   local showingTranslation = false
 
-  showOverlayDialog(titleLabel, function(body, c)
+  showOverlayDialog(titleLabel, function(body, c, dlg)
     local audioCard = createCardContainer(c)
     local audioStatus = TextView(service)
     audioStatus.setText("Audio Ready")
@@ -820,21 +858,59 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
 
     local btnPrev = createStyledButton("Previous Ayah", c.card, c.text)
     local btnNext = createStyledButton("Next Ayah", c.accent, c.btnText)
-    local btnCopy = createStyledButton("Copy Ayah", c.card, c.text)
-    local btnShare = createStyledButton("Share Ayah", c.card, c.text)
+    local btnCopy = createStyledButton("Copy Ayah (Arabic & Urdu)", c.card, c.text)
+    local btnShareWa = createStyledButton("Share on WhatsApp", c.card, c.text)
     local btnBookmark = createStyledButton("Save to Bookmarks", c.card, c.text)
 
     body.addView(btnPrev)
     body.addView(btnNext)
     body.addView(btnCopy)
-    body.addView(btnShare)
+    body.addView(btnShareWa)
     body.addView(btnBookmark)
+
+    -- Next / Previous Surah Navigation (when reading by Surah)
+    if resumeMeta and resumeMeta.kind == "surah" then
+      local sId = resumeMeta.id
+      if sId < 114 then
+        local btnNextSurah = createStyledButton("Next Surah (" .. (SURAH_NAMES[sId + 1] or "") .. ")", c.accent, c.btnText)
+        btnNextSurah.setOnClickListener(View.OnClickListener{
+          onClick = function()
+            stopAllAudio()
+            dlg.dismiss()
+            fetchSurahAndOpen(sId + 1, 1, false)
+          end
+        })
+        body.addView(btnNextSurah)
+      end
+      if sId > 1 then
+        local btnPrevSurah = createStyledButton("Previous Surah (" .. (SURAH_NAMES[sId - 1] or "") .. ")", c.card, c.text)
+        btnPrevSurah.setOnClickListener(View.OnClickListener{
+          onClick = function()
+            stopAllAudio()
+            dlg.dismiss()
+            fetchSurahAndOpen(sId - 1, 1, false)
+          end
+        })
+        body.addView(btnPrevSurah)
+      end
+    end
 
     local function updateView()
       local item = ayahsList[currentIndex]
       if not item then return end
       btnJump.setText("Go to Ayat (" .. currentIndex .. "/" .. #ayahsList .. ")")
-      tvMeta.setText(item.surahName .. " | Ayah " .. tostring(item.numberInSurah) .. " (Global #" .. tostring(item.number) .. ")")
+      if item.isBismillah then
+        tvMeta.setText(item.surahName .. " | Bismillah")
+        btnTafseer.setVisibility(View.GONE)
+      else
+        tvMeta.setText(item.surahName .. " | Ayah " .. tostring(item.numberInSurah) .. " (Global #" .. tostring(item.number) .. ")")
+        if savedPlaybackMode == "ar_ur_tafseer" then
+          btnTafseer.setVisibility(View.VISIBLE)
+        else
+          btnTafseer.setVisibility(View.GONE)
+        end
+      end
+
       if showingTranslation then
         tvContent.setText(item.urdu)
         btnSwipeLang.setText("Switch to Arabic Text")
@@ -844,17 +920,18 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       end
 
       -- Save Resume State
+      local labelSuffix = item.isBismillah and "Bismillah" or ("Ayah " .. tostring(item.numberInSurah))
       if resumeMeta and resumeMeta.kind == "juz" then
         editor.putString("quran_resume_kind", "juz")
           .putInt("quran_resume_id", resumeMeta.id)
           .putInt("quran_resume_index", currentIndex)
-          .putString("quran_resume_label", "Para " .. tostring(resumeMeta.id) .. " - " .. item.surahName .. " (Ayah " .. tostring(item.numberInSurah) .. ")")
+          .putString("quran_resume_label", "Para " .. tostring(resumeMeta.id) .. " - " .. item.surahName .. " (" .. labelSuffix .. ")")
           .apply()
       else
         editor.putString("quran_resume_kind", "surah")
           .putInt("quran_resume_id", item.surahNum)
           .putInt("quran_resume_index", currentIndex)
-          .putString("quran_resume_label", item.surahName .. " - Ayah " .. tostring(item.numberInSurah))
+          .putString("quran_resume_label", item.surahName .. " - " .. labelSuffix)
           .apply()
       end
     end
@@ -865,7 +942,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       if not item then return end
       showingTranslation = false
       updateView()
-      audioStatus.setText("Playing Arabic Tilawat...")
+      audioStatus.setText(item.isBismillah and "Playing Bismillah Tilawat..." or "Playing Arabic Tilawat...")
       local arUrl = "https://cdn.islamic.network/quran/audio/128/" .. savedQari .. "/" .. tostring(item.number) .. ".mp3"
 
       local function afterAyahDone()
@@ -887,7 +964,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         if savedPlaybackMode == "ar_ur" or savedPlaybackMode == "ar_ur_tafseer" then
           showingTranslation = true
           updateView()
-          -- Human MP3 is only available for Jalandhry; use Urdu TTS for other translators or if TTS mode is selected
           if savedUrduAudioMode == "tts" or savedTranslator ~= "ur.jalandhry" then
             audioStatus.setText("Speaking Selected Urdu Translation (TTS)...")
             speakUrduTTS(item.urdu, afterAyahDone)
@@ -916,7 +992,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     btnTafseer.setOnClickListener(View.OnClickListener{
       onClick = function()
         local item = ayahsList[currentIndex]
-        if item then
+        if item and not item.isBismillah then
           stopAllAudio()
           openTafseerDialog(item.surahNum, item.numberInSurah, item.surahName)
         end
@@ -974,7 +1050,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     btnJump.setOnClickListener(View.OnClickListener{
       onClick = function()
         local input = EditText(service)
-        input.setHint("Enter Ayah number (1 - " .. #ayahsList .. ")")
+        input.setHint("Enter item number (1 - " .. #ayahsList .. ")")
         input.setInputType(2)
         local jDlg = newJieshuoDialog("Go to Ayat")
         jDlg.setView(input)
@@ -1026,16 +1102,18 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       onClick = function()
         local item = ayahsList[currentIndex]
         if item then
-          copyToClipboard(item.surahName .. " (" .. item.numberInSurah .. ")\n" .. item.arabic .. "\n" .. item.urdu)
+          local header = item.isBismillah and (item.surahName .. " (Bismillah)") or (item.surahName .. " (" .. item.numberInSurah .. ")")
+          copyToClipboard(header .. "\n\n" .. item.arabic .. "\n\n" .. item.urdu)
         end
       end
     })
 
-    btnShare.setOnClickListener(View.OnClickListener{
+    btnShareWa.setOnClickListener(View.OnClickListener{
       onClick = function()
         local item = ayahsList[currentIndex]
         if item then
-          shareText(item.surahName .. " (" .. item.numberInSurah .. ")\n\n" .. item.arabic .. "\n\n" .. item.urdu .. "\n\nShared via Islamic Hub Pro")
+          local header = item.isBismillah and (item.surahName .. " (Bismillah)") or (item.surahName .. " (" .. item.numberInSurah .. ")")
+          shareOnWhatsApp(header .. "\n\n" .. item.arabic .. "\n\n" .. item.urdu .. "\n\nShared via Islamic Hub Pro")
         end
       end
     })
@@ -1044,7 +1122,8 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       onClick = function()
         local item = ayahsList[currentIndex]
         if item then
-          saveBookmark(item.surahName .. " - Ayah " .. item.numberInSurah, item.arabic .. "\n\n" .. item.urdu, "Quran")
+          local header = item.isBismillah and (item.surahName .. " - Bismillah") or (item.surahName .. " - Ayah " .. item.numberInSurah)
+          saveBookmark(header, item.arabic .. "\n\n" .. item.urdu, "Quran")
         end
       end
     })
@@ -1053,20 +1132,32 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
   end)
 end
 
-local function fetchSurahAndOpen(surahNum, startAyah)
+local function makeBismillahItem(surahNum, surahName)
+  return {
+    number = 1,
+    numberInSurah = 0,
+    surahNum = surahNum,
+    surahName = surahName,
+    arabic = "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ",
+    urdu = "شروع اللہ کے نام سے جو بڑا مہربان نہایت رحم والا ہے۔",
+    isBismillah = true
+  }
+end
+
+fetchSurahAndOpen = function(surahNum, startAyah, isRawIndex)
   showToast("Loading Surah...")
   local url = "https://api.alquran.cloud/v1/surah/" .. tostring(surahNum) .. "/editions/quran-uthmani," .. savedTranslator
   httpGet(url, function(res, err)
     if not res then
       showRetryDialog("Surah Load Error", "Network error while loading Surah: " .. tostring(err), function()
-        fetchSurahAndOpen(surahNum, startAyah)
+        fetchSurahAndOpen(surahNum, startAyah, isRawIndex)
       end)
       return
     end
     local ok, json = pcall(function() return JSONObject(res) end)
     if not ok or not json or not json.has("data") then
       showRetryDialog("Surah Load Error", "Failed to parse Surah data.", function()
-        fetchSurahAndOpen(surahNum, startAyah)
+        fetchSurahAndOpen(surahNum, startAyah, isRawIndex)
       end)
       return
     end
@@ -1077,6 +1168,14 @@ local function fetchSurahAndOpen(surahNum, startAyah)
     local urAyahs = urEd.getJSONArray("ayahs")
     local sName = SURAH_NAMES[surahNum] or ("Surah " .. tostring(surahNum))
     local list = {}
+
+    -- Add Bismillah at start of every Surah except Surah Al-Fatihah (1) and Surah At-Tawbah (9)
+    local hasAddedBismillah = false
+    if surahNum ~= 1 and surahNum ~= 9 then
+      table.insert(list, makeBismillahItem(surahNum, sName))
+      hasAddedBismillah = true
+    end
+
     for i = 0, arAyahs.length() - 1 do
       local a = arAyahs.getJSONObject(i)
       local u = urAyahs.getJSONObject(i)
@@ -1086,10 +1185,16 @@ local function fetchSurahAndOpen(surahNum, startAyah)
         surahNum = surahNum,
         surahName = sName,
         arabic = a.getString("text"),
-        urdu = u.getString("text")
+        urdu = u.getString("text"),
+        isBismillah = false
       })
     end
-    openQuranReader(sName, list, startAyah or 1, {kind = "surah", id = surahNum})
+
+    local openIdx = startAyah or 1
+    if not isRawIndex and hasAddedBismillah and startAyah and startAyah > 1 then
+      openIdx = startAyah + 1
+    end
+    openQuranReader(sName, list, openIdx, {kind = "surah", id = surahNum})
   end)
 end
 
@@ -1127,13 +1232,22 @@ local function fetchJuzAndOpen(juzNum, startIndex)
         local u = urAyahs.getJSONObject(i)
         local sObj = a.getJSONObject("surah")
         local sNum = sObj.getInt("number")
+        local aInSurah = a.getInt("numberInSurah")
+        local sName = SURAH_NAMES[sNum] or sObj.getString("englishName")
+
+        -- Insert Bismillah whenever a new Surah begins (except Surah 1 and 9)
+        if aInSurah == 1 and sNum ~= 1 and sNum ~= 9 then
+          table.insert(list, makeBismillahItem(sNum, sName))
+        end
+
         table.insert(list, {
           number = a.getInt("number"),
-          numberInSurah = a.getInt("numberInSurah"),
+          numberInSurah = aInSurah,
           surahNum = sNum,
-          surahName = SURAH_NAMES[sNum] or sObj.getString("englishName"),
+          surahName = sName,
           arabic = a.getString("text"),
-          urdu = u.getString("text")
+          urdu = u.getString("text"),
+          isBismillah = false
         })
       end
       openQuranReader("Para / Juz " .. tostring(juzNum), list, startIndex or 1, {kind = "juz", id = juzNum})
@@ -1141,7 +1255,7 @@ local function fetchJuzAndOpen(juzNum, startIndex)
   end)
 end
 
--- Holy Quran Section (with Direct Resume Button)
+-- Holy Quran Section (with Direct Resume & Quick Surahs Dropdown)
 local function openHolyQuranMenu()
   showOverlayDialog("Holy Quran", function(body, c)
     local resumeLabel = prefs.getString("quran_resume_label", "")
@@ -1156,12 +1270,40 @@ local function openHolyQuranMenu()
           if resumeKind == "juz" then
             fetchJuzAndOpen(resumeId, resumeIdx)
           else
-            fetchSurahAndOpen(resumeId, resumeIdx)
+            fetchSurahAndOpen(resumeId, resumeIdx, true)
           end
         end
       })
       body.addView(btnResume)
     end
+
+    -- Quick Surahs Dropdown
+    local lblQuick = TextView(service)
+    lblQuick.setText("\nQuick Surahs (Daily Recitation):")
+    lblQuick.setTextColor(c.text)
+    body.addView(lblQuick)
+
+    local quickSurahIds = {18, 36, 55, 56, 67, 73}
+    local quickSurahNames = {
+      "18. Surah Al-Kahf",
+      "36. Surah Ya-Sin",
+      "55. Surah Ar-Rahman",
+      "56. Surah Al-Waqi'ah",
+      "67. Surah Al-Mulk",
+      "73. Surah Al-Muzzammil"
+    }
+    local spQuick = Spinner(service)
+    spQuick.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, quickSurahNames))
+    body.addView(spQuick)
+
+    local btnOpenQuick = createStyledButton("Open Quick Surah", c.accent, c.btnText)
+    btnOpenQuick.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local chosenId = quickSurahIds[spQuick.getSelectedItemPosition() + 1] or 67
+        fetchSurahAndOpen(chosenId, 1, false)
+      end
+    })
+    body.addView(btnOpenQuick)
 
     local lblQari = TextView(service)
     lblQari.setText("\nSelect Qari (Reciter):")
@@ -1185,7 +1327,7 @@ local function openHolyQuranMenu()
     body.addView(spQari)
 
     local lblSurah = TextView(service)
-    lblSurah.setText("\nSelect Surah:")
+    lblSurah.setText("\nSelect Surah (1 - 114):")
     lblSurah.setTextColor(c.text)
     body.addView(lblSurah)
 
@@ -1196,7 +1338,7 @@ local function openHolyQuranMenu()
     local btnOpenSurah = createStyledButton("Open Selected Surah", c.accent, c.btnText)
     btnOpenSurah.setOnClickListener(View.OnClickListener{
       onClick = function()
-        fetchSurahAndOpen(spSurah.getSelectedItemPosition() + 1, 1)
+        fetchSurahAndOpen(spSurah.getSelectedItemPosition() + 1, 1, false)
       end
     })
     body.addView(btnOpenSurah)
@@ -1270,7 +1412,7 @@ local function openHolyQuranMenu()
 
               local btnGo = createStyledButton("Open Surah at Ayah " .. aNum, sc.accent, sc.btnText)
               btnGo.setOnClickListener(View.OnClickListener{
-                onClick = function() fetchSurahAndOpen(sNum, aNum) end
+                onClick = function() fetchSurahAndOpen(sNum, aNum, false) end
               })
               card.addView(btnGo)
               sBody.addView(card)
@@ -1283,60 +1425,95 @@ local function openHolyQuranMenu()
   end)
 end
 
--- Hadith Books Section (with Smart Resume & No Auto-TTS Clash)
+-- Hadith Books Section (with Arabic + Urdu, Dual TTS, Keyword Search & WhatsApp Share)
 local function openHadithSection()
   local books = {
-    {name = "Sahih al-Bukhari", slug = "urd-bukhari", count = 7563},
-    {name = "Sahih Muslim", slug = "urd-muslim", count = 7563},
-    {name = "Jami at-Tirmidhi", slug = "urd-tirmidhi", count = 3956},
-    {name = "Sunan Abi Dawud", slug = "urd-abudawud", count = 5274},
-    {name = "Sunan an-Nasa'i", slug = "urd-nasai", count = 5758},
-    {name = "Sunan Ibn Majah", slug = "urd-ibnmajah", count = 4341}
+    {name = "Sahih al-Bukhari", urSlug = "urd-bukhari", arSlug = "ara-bukhari", count = 7563},
+    {name = "Sahih Muslim", urSlug = "urd-muslim", arSlug = "ara-muslim", count = 7563},
+    {name = "Jami at-Tirmidhi", urSlug = "urd-tirmidhi", arSlug = "ara-tirmidhi", count = 3956},
+    {name = "Sunan Abi Dawud", urSlug = "urd-abudawud", arSlug = "ara-abudawud", count = 5274},
+    {name = "Sunan an-Nasa'i", urSlug = "urd-nasai", arSlug = "ara-nasai", count = 5758},
+    {name = "Sunan Ibn Majah", urSlug = "urd-ibnmajah", arSlug = "ara-ibnmajah", count = 4341}
   }
 
   local function loadHadithViewer(bookIdx, hNum)
     local b = books[bookIdx]
     if not b then return end
     showOverlayDialog(b.name .. " - Hadith #" .. tostring(hNum), function(hBody, hc)
-      local tvText = TextView(service)
-      tvText.setText("Loading Hadith...")
-      tvText.setTextSize(savedFontSize)
-      tvText.setTextColor(hc.text)
-      hBody.addView(tvText)
+      local tvArabic = TextView(service)
+      tvArabic.setText("Loading Arabic & Urdu Hadith...")
+      tvArabic.setTextSize(savedFontSize + 1)
+      tvArabic.setTextColor(hc.text)
+      hBody.addView(tvArabic)
+
+      local tvUrdu = TextView(service)
+      tvUrdu.setText("")
+      tvUrdu.setTextSize(savedFontSize)
+      tvUrdu.setTextColor(hc.text)
+      tvUrdu.setPadding(0, 14, 0, 14)
+      hBody.addView(tvUrdu)
 
       local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", hc.accent, hc.btnText)
       btnRetry.setVisibility(View.GONE)
       hBody.addView(btnRetry)
 
       local currentH = hNum
-      local currentBodyText = ""
+      local currentArabicText = ""
+      local currentUrduText = ""
 
       local function fetchSingle(num)
         btnRetry.setVisibility(View.GONE)
-        tvText.setText("Loading Hadith #" .. tostring(num) .. "...")
-        local url = "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/" .. b.slug .. "/" .. tostring(num) .. ".json"
-        httpGet(url, function(res, err)
-          if not res then
-            tvText.setText("Unable to load Hadith #" .. tostring(num) .. ". Check internet connection.")
+        tvArabic.setText("Loading Hadith #" .. tostring(num) .. "...")
+        tvUrdu.setText("")
+        currentArabicText = ""
+        currentUrduText = ""
+
+        local urUrl = "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/" .. b.urSlug .. "/" .. tostring(num) .. ".json"
+        local arUrl = "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/" .. b.arSlug .. "/" .. tostring(num) .. ".json"
+
+        httpGet(urUrl, function(urRes, err)
+          if not urRes then
+            tvArabic.setText("Unable to load Hadith #" .. tostring(num) .. ". Check internet connection.")
             btnRetry.setVisibility(View.VISIBLE)
             return
           end
-          local ok, json = pcall(function() return JSONObject(res) end)
+          local ok, json = pcall(function() return JSONObject(urRes) end)
           if ok and json and json.has("hadiths") then
             local arr = json.getJSONArray("hadiths")
             if arr.length() > 0 then
-              local hObj = arr.getJSONObject(0)
-              currentBodyText = hObj.optString("text", "")
-              tvText.setText(b.name .. " | Hadith #" .. tostring(num) .. "\n\n" .. currentBodyText)
-              -- Save Hadith Resume State
-              editor.putInt("hadith_resume_book", bookIdx)
-                .putInt("hadith_resume_num", num)
-                .putString("hadith_resume_label", b.name .. " - Hadith #" .. tostring(num))
-                .apply()
-              return
+              currentUrduText = arr.getJSONObject(0).optString("text", "")
             end
           end
-          tvText.setText("Hadith not found.")
+
+          if currentUrduText == "" then
+            tvArabic.setText("Hadith not found.")
+            return
+          end
+
+          httpGet(arUrl, function(arRes)
+            if arRes then
+              local okAr, jsonAr = pcall(function() return JSONObject(arRes) end)
+              if okAr and jsonAr and jsonAr.has("hadiths") then
+                local arrAr = jsonAr.getJSONArray("hadiths")
+                if arrAr.length() > 0 then
+                  currentArabicText = arrAr.getJSONObject(0).optString("text", "")
+                end
+              end
+            end
+
+            if currentArabicText ~= "" then
+              tvArabic.setText(b.name .. " | Hadith #" .. tostring(num) .. "\n\n" .. currentArabicText)
+              tvUrdu.setText("Urdu Translation:\n" .. currentUrduText)
+            else
+              tvArabic.setText(b.name .. " | Hadith #" .. tostring(num))
+              tvUrdu.setText(currentUrduText)
+            end
+
+            editor.putInt("hadith_resume_book", bookIdx)
+              .putInt("hadith_resume_num", num)
+              .putString("hadith_resume_label", b.name .. " - Hadith #" .. tostring(num))
+              .apply()
+          end)
         end)
       end
 
@@ -1344,11 +1521,11 @@ local function openHadithSection()
         onClick = function() fetchSingle(currentH) end
       })
 
-      local btnListen = createStyledButton("Listen Urdu TTS", hc.accent, hc.btnText)
+      local btnListen = createStyledButton("Listen Hadith (Arabic & Urdu)", hc.accent, hc.btnText)
       btnListen.setOnClickListener(View.OnClickListener{
         onClick = function()
-          if currentBodyText ~= "" then
-            speakUrduTTS(currentBodyText, nil)
+          if currentArabicText ~= "" or currentUrduText ~= "" then
+            speakArabicThenUrdu(currentArabicText, currentUrduText, nil)
           end
         end
       })
@@ -1385,11 +1562,40 @@ local function openHadithSection()
         end
       })
 
+      local btnCopyH = createStyledButton("Copy Hadith (Arabic & Urdu)", hc.card, hc.text)
+      btnCopyH.setOnClickListener(View.OnClickListener{
+        onClick = function()
+          if currentUrduText ~= "" or currentArabicText ~= "" then
+            local fullText = b.name .. " - Hadith #" .. tostring(currentH)
+            if currentArabicText ~= "" then fullText = fullText .. "\n\n" .. currentArabicText end
+            if currentUrduText ~= "" then fullText = fullText .. "\n\n" .. currentUrduText end
+            copyToClipboard(fullText)
+          end
+        end
+      })
+      hBody.addView(btnCopyH)
+
+      local btnShareWaH = createStyledButton("Share on WhatsApp", hc.card, hc.text)
+      btnShareWaH.setOnClickListener(View.OnClickListener{
+        onClick = function()
+          if currentUrduText ~= "" or currentArabicText ~= "" then
+            local fullText = b.name .. " - Hadith #" .. tostring(currentH)
+            if currentArabicText ~= "" then fullText = fullText .. "\n\n" .. currentArabicText end
+            if currentUrduText ~= "" then fullText = fullText .. "\n\n" .. currentUrduText end
+            shareOnWhatsApp(fullText .. "\n\nShared via Islamic Hub Pro")
+          end
+        end
+      })
+      hBody.addView(btnShareWaH)
+
       local btnBm = createStyledButton("Bookmark Hadith", hc.card, hc.text)
       btnBm.setOnClickListener(View.OnClickListener{
         onClick = function()
-          if currentBodyText ~= "" then
-            saveBookmark(b.name .. " #" .. tostring(currentH), currentBodyText, "Hadith")
+          if currentUrduText ~= "" or currentArabicText ~= "" then
+            local fullText = ""
+            if currentArabicText ~= "" then fullText = currentArabicText .. "\n\n" end
+            fullText = fullText .. currentUrduText
+            saveBookmark(b.name .. " #" .. tostring(currentH), fullText, "Hadith")
           end
         end
       })
@@ -1431,7 +1637,7 @@ local function openHadithSection()
     etNum.setInputType(2)
     body.addView(etNum)
 
-    local btnRead = createStyledButton("Read Hadith", c.accent, c.btnText)
+    local btnRead = createStyledButton("Read Hadith by Number", c.accent, c.btnText)
     btnRead.setOnClickListener(View.OnClickListener{
       onClick = function()
         local num = tonumber(etNum.getText().toString()) or 1
@@ -1440,10 +1646,94 @@ local function openHadithSection()
       end
     })
     body.addView(btnRead)
+
+    -- Keyword Search in Selected Book (supports both Urdu and Arabic queries)
+    local lblSearchH = TextView(service)
+    lblSearchH.setText("\nSearch Hadith by Keyword (Urdu / Arabic):")
+    lblSearchH.setTextColor(c.text)
+    body.addView(lblSearchH)
+
+    local etSearchH = EditText(service)
+    etSearchH.setHint("e.g. نماز, روزہ, والدین, صبر")
+    body.addView(etSearchH)
+
+    local runHadithSearch
+    runHadithSearch = function()
+      local kw = etSearchH.getText().toString():match("^%s*(.-)%s*$")
+      if kw == "" then
+        showToast("Please enter a search word")
+        return
+      end
+      local bIdx = spBook.getSelectedItemPosition() + 1
+      local b = books[bIdx]
+      showToast("Searching " .. b.name .. "...")
+
+      local function searchInSlug(slug, isFallback)
+        local url = "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/" .. slug .. ".min.json"
+        httpGet(url, function(res, err)
+          if not res then
+            showRetryDialog("Hadith Search Error", "Unable to search " .. b.name .. ": " .. tostring(err), function()
+              runHadithSearch()
+            end)
+            return
+          end
+          local ok, obj = pcall(function() return JSONObject(res) end)
+          if not ok or not obj or not obj.has("hadiths") then
+            showToast("Unable to parse book data")
+            return
+          end
+          local arr = obj.getJSONArray("hadiths")
+          local found = {}
+          for i = 0, arr.length() - 1 do
+            local hObj = arr.getJSONObject(i)
+            local txt = hObj.optString("text", "")
+            if txt:find(kw, 1, true) then
+              table.insert(found, {num = hObj.optInt("hadithnumber", i + 1), text = txt})
+              if #found >= 25 then break end
+            end
+          end
+
+          if #found == 0 then
+            if not isFallback then
+              searchInSlug(b.arSlug, true)
+            else
+              showToast("No matching Hadiths found")
+            end
+            return
+          end
+
+          showOverlayDialog("Search Results (" .. #found .. "): " .. kw, function(sBody, sc)
+            for _, item in ipairs(found) do
+              local card = createCardContainer(sc)
+              local tv = TextView(service)
+              tv.setText(b.name .. " - Hadith #" .. tostring(item.num) .. "\n\n" .. item.text)
+              tv.setTextColor(sc.text)
+              tv.setTextSize(16)
+              card.addView(tv)
+
+              local btnOpen = createStyledButton("Open Hadith #" .. tostring(item.num) .. " (Arabic & Urdu)", sc.accent, sc.btnText)
+              btnOpen.setOnClickListener(View.OnClickListener{
+                onClick = function() loadHadithViewer(bIdx, item.num) end
+              })
+              card.addView(btnOpen)
+              sBody.addView(card)
+            end
+          end)
+        end)
+      end
+
+      searchInSlug(b.urSlug, false)
+    end
+
+    local btnSearchH = createStyledButton("Search in Selected Book", c.card, c.text)
+    btnSearchH.setOnClickListener(View.OnClickListener{
+      onClick = function() runHadithSearch() end
+    })
+    body.addView(btnSearchH)
   end)
 end
 
--- Offline 6 Kalimas & Namaz Guide (with Resume)
+-- Offline 6 Kalimas & Namaz Guide (with Resume, Dual TTS & WhatsApp Share)
 local function openKalimasAndNamaz()
   local kalimas = {
     {
@@ -1458,7 +1748,7 @@ local function openKalimasAndNamaz()
     },
     {
       title = "3rd Kalima (Tamjeed)",
-      ar = "سُبْحَانَ اللهِ وَالْحَمْدُ لِلّٰهِ وَلَا إِلٰهَ إِلَّا اللهُ وَاللهُ أَكْبَرُ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ الْعَلِيِّ الْعَلِيِّ الْعَظِيمِ",
+      ar = "سُبْحَانَ اللهِ وَالْحَمْدُ لِلّٰهِ وَلَا إِلٰهَ إِلَّا اللهُ وَاللهُ أَكْبَرُ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ الْعَلِيِّ الْعَظِيمِ",
       ur = "اللہ پاک ہے اور تمام تعریفیں اللہ کے لیے ہیں، اور اللہ کے سوا کوئی معبود نہیں، اور اللہ سب سے بڑا ہے، اور گناہوں سے بچنے کی طاقت اور نیکی کرنے کی قوت صرف اللہ ہی کی طرف سے ہے جو بہت بلند اور عظمت والا ہے۔"
     },
     {
@@ -1496,11 +1786,29 @@ local function openKalimasAndNamaz()
       card.addView(tvB)
       body.addView(card)
 
-      local btnCopy = createStyledButton("Copy", c.accent, c.btnText)
+      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
+      btnListen.setOnClickListener(View.OnClickListener{
+        onClick = function() speakArabicThenUrdu(k.ar, k.ur, nil) end
+      })
+      body.addView(btnListen)
+
+      local btnStop = createStyledButton("Stop Voice", c.card, c.text)
+      btnStop.setOnClickListener(View.OnClickListener{
+        onClick = function() stopAllAudio() end
+      })
+      body.addView(btnStop)
+
+      local btnCopy = createStyledButton("Copy", c.card, c.text)
       btnCopy.setOnClickListener(View.OnClickListener{
-        onClick = function() copyToClipboard(k.title .. "\n" .. k.ar .. "\n" .. k.ur) end
+        onClick = function() copyToClipboard(k.title .. "\n\n" .. k.ar .. "\n\n" .. k.ur) end
       })
       body.addView(btnCopy)
+
+      local btnShare = createStyledButton("Share on WhatsApp", c.card, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function() shareOnWhatsApp(k.title .. "\n\n" .. k.ar .. "\n\n" .. k.ur .. "\n\nShared via Islamic Hub Pro") end
+      })
+      body.addView(btnShare)
     end)
   end
 
@@ -1530,17 +1838,35 @@ local function openKalimasAndNamaz()
       tvB.setTextSize(savedFontSize)
       card.addView(tvB)
 
+      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
+      btnListen.setOnClickListener(View.OnClickListener{
+        onClick = function()
+          editor.putInt("kalima_resume_idx", idx).putString("kalima_resume_label", k.title).apply()
+          speakArabicThenUrdu(k.ar, k.ur, nil)
+        end
+      })
+      card.addView(btnListen)
+
       local btnOpenFocus = createStyledButton("Open & Mark Last Read", c.bg, c.text)
       btnOpenFocus.setOnClickListener(View.OnClickListener{
         onClick = function() openSingleKalima(idx) end
       })
       card.addView(btnOpenFocus)
 
+      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function()
+          editor.putInt("kalima_resume_idx", idx).putString("kalima_resume_label", k.title).apply()
+          shareOnWhatsApp(k.title .. "\n\n" .. k.ar .. "\n\n" .. k.ur .. "\n\nShared via Islamic Hub Pro")
+        end
+      })
+      card.addView(btnShare)
+
       local btnCopy = createStyledButton("Copy", c.bg, c.text)
       btnCopy.setOnClickListener(View.OnClickListener{
         onClick = function()
           editor.putInt("kalima_resume_idx", idx).putString("kalima_resume_label", k.title).apply()
-          copyToClipboard(k.title .. "\n" .. k.ar .. "\n" .. k.ur)
+          copyToClipboard(k.title .. "\n\n" .. k.ar .. "\n\n" .. k.ur)
         end
       })
       card.addView(btnCopy)
@@ -1549,7 +1875,7 @@ local function openKalimasAndNamaz()
   end)
 end
 
--- Masnoon Duain (with Resume)
+-- Masnoon Duain (with Resume, Dual TTS & WhatsApp Share)
 local function openMasnoonDuain()
   local duas = {
     {title = "Subah Uthne Ki Dua", ar = "اَلْحَمْدُ لِلّٰهِ الَّذِيْ أَحْيَانَا بَعْدَ مَا أَمَاتَنَا وَإِلَيْهِ النُّشُوْرُ", ur = "تمام تعریفیں اللہ کے لیے ہیں جس نے ہمیں موت (نیند) کے بعد زندہ کیا اور اسی کی طرف لوٹ کر جانا ہے۔"},
@@ -1577,7 +1903,25 @@ local function openMasnoonDuain()
       card.addView(tvB)
       body.addView(card)
 
-      local btnBm = createStyledButton("Bookmark Dua", c.accent, c.btnText)
+      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
+      btnListen.setOnClickListener(View.OnClickListener{
+        onClick = function() speakArabicThenUrdu(d.ar, d.ur, nil) end
+      })
+      body.addView(btnListen)
+
+      local btnStop = createStyledButton("Stop Voice", c.card, c.text)
+      btnStop.setOnClickListener(View.OnClickListener{
+        onClick = function() stopAllAudio() end
+      })
+      body.addView(btnStop)
+
+      local btnShare = createStyledButton("Share on WhatsApp", c.card, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function() shareOnWhatsApp(d.title .. "\n\n" .. d.ar .. "\n\n" .. d.ur .. "\n\nShared via Islamic Hub Pro") end
+      })
+      body.addView(btnShare)
+
+      local btnBm = createStyledButton("Bookmark Dua", c.card, c.text)
       btnBm.setOnClickListener(View.OnClickListener{
         onClick = function() saveBookmark(d.title, d.ar .. "\n\n" .. d.ur, "Dua") end
       })
@@ -1611,11 +1955,29 @@ local function openMasnoonDuain()
       tvB.setTextSize(savedFontSize)
       card.addView(tvB)
 
+      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
+      btnListen.setOnClickListener(View.OnClickListener{
+        onClick = function()
+          editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply()
+          speakArabicThenUrdu(d.ar, d.ur, nil)
+        end
+      })
+      card.addView(btnListen)
+
       local btnOpenDua = createStyledButton("Open & Mark Last Read", c.bg, c.text)
       btnOpenDua.setOnClickListener(View.OnClickListener{
         onClick = function() openSingleDua(idx) end
       })
       card.addView(btnOpenDua)
+
+      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function()
+          editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply()
+          shareOnWhatsApp(d.title .. "\n\n" .. d.ar .. "\n\n" .. d.ur .. "\n\nShared via Islamic Hub Pro")
+        end
+      })
+      card.addView(btnShare)
 
       local btnBm = createStyledButton("Bookmark Dua", c.bg, c.text)
       btnBm.setOnClickListener(View.OnClickListener{
@@ -1630,51 +1992,109 @@ local function openMasnoonDuain()
   end)
 end
 
--- Complete 99 Asma-ul-Husna
+-- Complete 99 Asma-ul-Husna (with Dual TTS & WhatsApp Share)
 local function openAsmaUlHusna()
   local names = {
-    "1. الرَّحْمٰنُ - نہایت مہربان", "2. الرَّحِيْمُ - بے حد رحم والا", "3. الْمَلِكُ - حقیقی بادشاہ",
-    "4. الْقُدُّوْسُ - ہر عیب سے پاک", "5. السَّلَامُ - سلامتی دینے والا", "6. الْمُؤْمِنُ - امن دینے والا",
-    "7. الْمُهَيْمِنُ - نگہبان", "8. الْعَزِيْزُ - سب پر غالب", "9. الْجَبَّارُ - زبردست",
-    "10. الْمُتَكَبِّرُ - بڑائی والا", "11. الْخَالِقُ - پیدا کرنے والا", "12. الْبَارِئُ - جان ڈالنے والا",
-    "13. الْمُصَوِّرُ - صورت بنانے والا", "14. الْغَفَّارُ - بہت بخشنے والا", "15. الْقَهَّارُ - سب کو قابو میں رکھنے والا",
-    "16. الْوَهَّابُ - سب کچھ عطا کرنے والا", "17. الرَّزَّاقُ - روزی دینے والا", "18. الْفَتَّاحُ - کھولنے والا",
-    "19. الْعَلِيْمُ - سب کچھ جاننے والا", "20. الْقَابِضُ - روزی تنگ کرنے والا", "21. الْبَاسِطُ - روزی کشادہ کرنے والا",
-    "22. الْخَافِضُ - پست کرنے والا", "23. الرَّافِعُ - بلند کرنے والا", "24. الْمُعِزُّ - عزت دینے والا",
-    "25. الْمُذِلُّ - ذلت دینے والا", "26. السَّمِيْعُ - سب کچھ سننے والا", "27. الْبَصِيْرُ - سب کچھ دیکھنے والا",
-    "28. الْحَكَمُ - فیصلہ کرنے والا", "29. الْعَدْلُ - انصاف کرنے والا", "30. اللَّطِيْفُ - باریک بین و مہربان",
-    "31. الْخَبِيْرُ - ہر بات سے باخبر", "32. الْحَلِيْمُ - بردبار", "33. الْعَظِيْمُ - بہت عظمت والا",
-    "34. الْغَفُوْرُ - بہت بخشنے والا", "35. الشَّكُوْرُ - قدر دان", "36. الْعَلِيُّ - سب سے بلند",
-    "37. الْكَبِيْرُ - سب سے بڑا", "38. الْحَفِيْظُ - حفاظت کرنے والا", "39. الْمُقِيْتُ - روزی پہنچانے والا",
-    "40. الْحَسِيْبُ - حساب لینے والا", "41. الْجَلِيْلُ - بلند مرتبے والا", "42. الْكَرِيْمُ - کرم کرنے والا",
-    "43. الرَّقِيْبُ - نگہبان", "44. الْمُجِيْبُ - دعائیں قبول کرنے والا", "45. الْوَاسِعُ - وسعت والا",
-    "46. الْحَكِيْمُ - حکمت والا", "47. الْوَدُوْدُ - محبت کرنے والا", "48. الْمَجِيْدُ - بڑی شان والا",
-    "49. الْبَاعِثُ - اٹھانے والا", "50. الشَّهِيْدُ - حاضر و ناظر", "51. الْحَقُّ - برحق",
-    "52. الْوَكِيْلُ - کارساز", "53. الْقَوِيُّ - طاقتور", "54. الْمَتِيْنُ - مضبوط",
-    "55. الْوَلِيُّ - مددگار", "56. الْحَمِيْدُ - تعریف کے لائق", "57. الْمُحْصِيْ - شمار کرنے والا",
-    "58. الْمُبْدِئُ - پہلی بار پیدا کرنے والا", "59. الْمُعِيْدُ - دوبارہ پیدا کرنے والا", "60. الْمُحْيِيْ - زندہ کرنے والا",
-    "61. الْمُمِيْتُ - موت دینے والا", "62. الْحَيُّ - ہمیشہ زندہ", "63. الْقَيُّوْمُ - سب کو قائم رکھنے والا",
-    "64. الْوَاجِدُ - پانے والا", "65. الْمَاجِدُ - بزرگی والا", "66. الْوَاحِدُ - اکیلا",
-    "67. الْأَحَدُ - یکتا", "68. الصَّمَدُ - بے نیاز", "69. الْقَادِرُ - قدرت والا",
-    "70. الْمُقْتَدِرُ - مکمل اختیار والا", "71. الْمُقَدِّمُ - آگے کرنے والا", "72. الْمُؤَخِّرُ - پیچھے کرنے والا",
-    "73. الْأَوَّلُ - سب سے پہلے", "74. الْآخِرُ - سب کے بعد", "75. الظَّاهِرُ - ظاہر",
-    "76. الْبَاطِنُ - پوشیدہ", "77. الْوَالِيْ - مالک و حاکم", "78. الْمُتَعَالِيْ - سب سے بلند و برتر",
-    "79. الْبَرُّ - احسان کرنے والا", "80. التَّوَّابُ - توبہ قبول کرنے والا", "81. الْمُنْتَقِمُ - بدلہ لینے والا",
-    "82. الْعَفُوُّ - معاف کرنے والا", "83. الرَّءُوْفُ - نہایت شفیق", "84. مَالِكُ الْمُلْكِ - بادشاہی کا مالک",
-    "85. ذُو الْجَلَالِ وَالْإِكْرَامِ - جلال اور اکرام والا", "86. الْمُقْسِطُ - انصاف کرنے والا", "87. الْجَامِعُ - جمع کرنے والا",
-    "88. الْغَنِيُّ - بے پرواہ و غنی", "89. الْمُغْنِيْ - غنی کرنے والا", "90. الْمَانِعُ - روکنے والا",
-    "91. الضَّارُّ - نقصان پہنچانے کا اختیار رکھنے والا", "92. النَّافِعُ - نفع پہنچانے والا", "93. النُّوْرُ - نور",
-    "94. الْهَادِيْ - ہدایت دینے والا", "95. الْبَدِيْعُ - بے مثال پیدا کرنے والا", "96. الْبَاقِيْ - ہمیشہ باقی رہنے والا",
-    "97. الْوَارِثُ - سب کا وارث", "98. الرَّشِيْدُ - سیدھی راہ دکھانے والا", "99. الصَّبُوْرُ - بڑے صبر والا"
+    {ar = "الرَّحْمٰنُ", ur = "1. نہایت مہربان"}, {ar = "الرَّحِيْمُ", ur = "2. بے حد رحم والا"}, {ar = "الْمَلِكُ", ur = "3. حقیقی بادشاہ"},
+    {ar = "الْقُدُّوْسُ", ur = "4. ہر عیب سے پاک"}, {ar = "السَّلَامُ", ur = "5. سلامتی دینے والا"}, {ar = "الْمُؤْمِنُ", ur = "6. امن دینے والا"},
+    {ar = "الْمُهَيْمِنُ", ur = "7. نگہبان"}, {ar = "الْعَزِيْزُ", ur = "8. سب پر غالب"}, {ar = "الْجَبَّارُ", ur = "9. زبردست"},
+    {ar = "الْمُتَكَبِّرُ", ur = "10. بڑائی والا"}, {ar = "الْخَالِقُ", ur = "11. پیدا کرنے والا"}, {ar = "الْبَارِئُ", ur = "12. جان ڈالنے والا"},
+    {ar = "الْمُصَوِّرُ", ur = "13. صورت بنانے والا"}, {ar = "الْغَفَّارُ", ur = "14. بہت بخشنے والا"}, {ar = "الْقَهَّارُ", ur = "15. سب کو قابو میں رکھنے والا"},
+    {ar = "الْوَهَّابُ", ur = "16. سب کچھ عطا کرنے والا"}, {ar = "الرَّزَّاقُ", ur = "17. روزی دینے والا"}, {ar = "الْفَتَّاحُ", ur = "18. کھولنے والا"},
+    {ar = "الْعَلِيْمُ", ur = "19. سب کچھ جاننے والا"}, {ar = "الْقَابِضُ", ur = "20. روزی تنگ کرنے والا"}, {ar = "الْبَاسِطُ", ur = "21. روزی کشادہ کرنے والا"},
+    {ar = "الْخَافِضُ", ur = "22. پست کرنے والا"}, {ar = "الرَّافِعُ", ur = "23. بلند کرنے والا"}, {ar = "الْمُعِزُّ", ur = "24. عزت دینے والا"},
+    {ar = "الْمُذِلُّ", ur = "25. ذلت دینے والا"}, {ar = "السَّمِيْعُ", ur = "26. سب کچھ سننے والا"}, {ar = "الْبَصِيْرُ", ur = "27. سب کچھ دیکھنے والا"},
+    {ar = "الْحَكَمُ", ur = "28. فیصلہ کرنے والا"}, {ar = "الْعَدْلُ", ur = "29. انصاف کرنے والا"}, {ar = "اللَّطِيْفُ", ur = "30. باریک بین و مہربان"},
+    {ar = "الْخَبِيْرُ", ur = "31. ہر بات سے باخبر"}, {ar = "الْحَلِيْمُ", ur = "32. بردبار"}, {ar = "الْعَظِيْمُ", ur = "33. بہت عظمت والا"},
+    {ar = "الْغَفُوْرُ", ur = "34. بہت بخشنے والا"}, {ar = "الشَّكُوْرُ", ur = "35. قدر دان"}, {ar = "الْعَلِيُّ", ur = "36. سب سے بلند"},
+    {ar = "الْكَبِيْرُ", ur = "37. سب سے بڑا"}, {ar = "الْحَفِيْظُ", ur = "38. حفاظت کرنے والا"}, {ar = "الْمُقِيْتُ", ur = "39. روزی پہنچانے والا"},
+    {ar = "الْحَسِيْبُ", ur = "40. حساب لینے والا"}, {ar = "الْجَلِيْلُ", ur = "41. بلند مرتبے والا"}, {ar = "الْكَرِيْمُ", ur = "42. کرم کرنے والا"},
+    {ar = "الرَّقِيْبُ", ur = "43. نگہبان"}, {ar = "الْمُجِيْبُ", ur = "44. دعائیں قبول کرنے والا"}, {ar = "الْوَاسِعُ", ur = "45. وسعت والا"},
+    {ar = "الْحَكِيْمُ", ur = "46. حکمت والا"}, {ar = "الْوَدُوْدُ", ur = "47. محبت کرنے والا"}, {ar = "الْمَجِيْدُ", ur = "48. بڑی شان والا"},
+    {ar = "الْبَاعِثُ", ur = "49. اٹھانے والا"}, {ar = "الشَّهِيْدُ", ur = "50. حاضر و ناظر"}, {ar = "الْحَقُّ", ur = "51. برحق"},
+    {ar = "الْوَكِيْلُ", ur = "52. کارساز"}, {ar = "الْقَوِيُّ", ur = "53. طاقتور"}, {ar = "الْمَتِيْنُ", ur = "54. مضبوط"},
+    {ar = "الْوَلِيُّ", ur = "55. مددگار"}, {ar = "الْحَمِيْدُ", ur = "56. تعریف کے لائق"}, {ar = "الْمُحْصِيْ", ur = "57. شمار کرنے والا"},
+    {ar = "الْمُبْدِئُ", ur = "58. پہلی بار پیدا کرنے والا"}, {ar = "الْمُعِيْدُ", ur = "59. دوبارہ پیدا کرنے والا"}, {ar = "الْمُحْيِيْ", ur = "60. زندہ کرنے والا"},
+    {ar = "الْمُمِيْتُ", ur = "61. موت دینے والا"}, {ar = "الْحَيُّ", ur = "62. ہمیشہ زندہ"}, {ar = "الْقَيُّوْمُ", ur = "63. سب کو قائم رکھنے والا"},
+    {ar = "الْوَاجِدُ", ur = "64. پانے والا"}, {ar = "الْمَاجِدُ", ur = "65. بزرگی والا"}, {ar = "الْوَاحِدُ", ur = "66. اکیلا"},
+    {ar = "الْأَحَدُ", ur = "67. یکتا"}, {ar = "الصَّمَدُ", ur = "68. بے نیاز"}, {ar = "الْقَادِرُ", ur = "69. قدرت والا"},
+    {ar = "الْمُقْتَدِرُ", ur = "70. مکمل اختیار والا"}, {ar = "الْمُقَدِّمُ", ur = "71. آگے کرنے والا"}, {ar = "الْمُؤَخِّرُ", ur = "72. پیچھے کرنے والا"},
+    {ar = "الْأَوَّلُ", ur = "73. سب سے پہلے"}, {ar = "الْآخِرُ", ur = "74. سب کے بعد"}, {ar = "الظَّاهِرُ", ur = "75. ظاہر"},
+    {ar = "الْبَاطِنُ", ur = "76. پوشیدہ"}, {ar = "الْوَالِيْ", ur = "77. مالک و حاکم"}, {ar = "الْمُتَعَالِيْ", ur = "78. سب سے بلند و برتر"},
+    {ar = "الْبَرُّ", ur = "79. احسان کرنے والا"}, {ar = "التَّوَّابُ", ur = "80. توبہ قبول کرنے والا"}, {ar = "الْمُنْتَقِمُ", ur = "81. بدلہ لینے والا"},
+    {ar = "الْعَفُوُّ", ur = "82. معاف کرنے والا"}, {ar = "الرَّءُوْفُ", ur = "83. نہایت شفیق"}, {ar = "مَالِكُ الْمُلْكِ", ur = "84. بادشاہی کا مالک"},
+    {ar = "ذُو الْجَلَالِ وَالْإِكْرَامِ", ur = "85. جلال اور اکرام والا"}, {ar = "الْمُقْسِطُ", ur = "86. انصاف کرنے والا"}, {ar = "الْجَامِعُ", ur = "87. جمع کرنے والا"},
+    {ar = "الْغَنِيُّ", ur = "88. بے پرواہ و غنی"}, {ar = "الْمُغْنِيْ", ur = "89. غنی کرنے والا"}, {ar = "الْمَانِعُ", ur = "90. روکنے والا"},
+    {ar = "الضَّارُّ", ur = "91. نقصان پہنچانے کا اختیار رکھنے والا"}, {ar = "النَّافِعُ", ur = "92. نفع پہنچانے والا"}, {ar = "النُّوْرُ", ur = "93. نور"},
+    {ar = "الْهَادِيْ", ur = "94. ہدایت دینے والا"}, {ar = "الْبَدِيْعُ", ur = "95. بے مثال پیدا کرنے والا"}, {ar = "الْبَاقِيْ", ur = "96. ہمیشہ باقی رہنے والا"},
+    {ar = "الْوَارِثُ", ur = "97. سب کا وارث"}, {ar = "الرَّشِيْدُ", ur = "98. سیدھی راہ دکھانے والا"}, {ar = "الصَّبُوْرُ", ur = "99. بڑے صبر والا"}
   }
   showOverlayDialog("99 Asma-ul-Husna", function(body, c)
-    for _, n in ipairs(names) do
+    for _, item in ipairs(names) do
       local card = createCardContainer(c)
       local tv = TextView(service)
-      tv.setText(n)
+      tv.setText(item.ar .. "\n" .. item.ur)
       tv.setTextColor(c.text)
       tv.setTextSize(savedFontSize)
       card.addView(tv)
+
+      local cleanMeaning = item.ur:gsub("^%d+%.%s*", "")
+      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
+      btnListen.setOnClickListener(View.OnClickListener{
+        onClick = function() speakArabicThenUrdu(item.ar, cleanMeaning, nil) end
+      })
+      card.addView(btnListen)
+
+      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function() shareOnWhatsApp("Asma-ul-Husna:\n" .. item.ar .. "\n" .. item.ur .. "\n\nShared via Islamic Hub Pro") end
+      })
+      card.addView(btnShare)
+
+      body.addView(card)
+    end
+  end)
+end
+
+-- Islamic Months & Important Dates (Offline Swipe Cards)
+local function openIslamicCalendarGuide()
+  local months = {
+    {title = "1. Muharram (مُحَرَّم)", desc = "Islami saal ka pehla aur hurmat wala mahina. 10 Muharram ko Youm-e-Ashura hota hai jis din roza rakhne ki bari fazilat hai."},
+    {title = "2. Safar (صَفَر)", desc = "Islami saal ka doosra mahina. Islam mein is mahine ke bare mein kisi bhi tarah ki bad-shaguni ki koi haqeeqat nahi."},
+    {title = "3. Rabi-ul-Awwal (رَبِیْعُ الْاَوَّل)", desc = "Islami saal ka teesra mahina, jis mein Khatam-un-Nabiyyin Hazrat Muhammad Mustafa (Sallallahu Alaihi Wasallam) ki wiladat aur hijrat ke aham waqiat pesh aaye."},
+    {title = "4. Rabi-us-Sani (رَبِیْعُ الثَّانِی)", desc = "Islami saal ka chautha mahina."},
+    {title = "5. Jumada-ul-Ula (جُمَادَى الْاُوْلٰى)", desc = "Islami saal ka paanchwan mahina."},
+    {title = "6. Jumada-us-Saniya (جُمَادَى الثَّانِیَة)", desc = "Islami saal ka chhata mahina."},
+    {title = "7. Rajab (رَجَب)", desc = "Hurmat wale char mahinon mein se ek aham mahina. Is mahine mein Waqia-e-Mairaj pesh aaya."},
+    {title = "8. Sha'ban (شَعْبَان)", desc = "Ramzan se pehle ka mahina. 15 Sha'ban ki raat (Shab-e-Barat) ko Allah Ta'ala ki taraf se maghfirat aur rehmat ka khaas nuzool hota hai."},
+    {title = "9. Ramadan (رَمَضَان)", desc = "Quran-e-Majeed ke nuzool aur farz rozon ka babarkat mahina. Is ke aakhri ashray ki taaq raaton mein Laylat-ul-Qadr hai jo hazar mahinon se behtar hai."},
+    {title = "10. Shawwal (شَوَّال)", desc = "1 Shawwal ko Eid-ul-Fitr manayi jaati hai. Is mahine mein 6 nafli roze rakhne par poore saal ke rozon ka sawab milta hai."},
+    {title = "11. Dhul-Qa'dah (ذُو الْقَعْدَة)", desc = "Hurmat wale mahinon mein se ek mahina aur Hajj ke mahinon ka aaghaz."},
+    {title = "12. Dhul-Hijjah (ذُو الْحِجَّة)", desc = "Hajj aur Qurbani ka mahina. 9 Dhul-Hijjah ko Youm-e-Arafah aur 10 Dhul-Hijjah ko Eid-ul-Adha manayi jaati hai."}
+  }
+
+  showOverlayDialog("Islamic Months & Dates", function(body, c)
+    for _, m in ipairs(months) do
+      local card = createCardContainer(c)
+      local tvT = TextView(service)
+      tvT.setText(m.title)
+      tvT.setTextColor(c.accent)
+      tvT.setTextSize(17)
+      tvT.setTypeface(nil, Typeface.BOLD)
+      card.addView(tvT)
+
+      local tvD = TextView(service)
+      tvD.setText("\n" .. m.desc)
+      tvD.setTextColor(c.text)
+      tvD.setTextSize(savedFontSize)
+      card.addView(tvD)
+
+      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function() shareOnWhatsApp(m.title .. "\n\n" .. m.desc .. "\n\nShared via Islamic Hub Pro") end
+      })
+      card.addView(btnShare)
+
       body.addView(card)
     end
   end)
@@ -2110,7 +2530,7 @@ local function openDigitalTasbeeh()
   end)
 end
 
--- My Bookmarks Section (with Single Item Remove)
+-- My Bookmarks Section (with Single Item Remove & WhatsApp Share)
 local function openBookmarksMenu()
   showOverlayDialog("My Bookmarks", function(body, c, dlg)
     local arr = getBookmarks()
@@ -2141,9 +2561,15 @@ local function openBookmarksMenu()
 
       local btnCopy = createStyledButton("Copy", c.bg, c.text)
       btnCopy.setOnClickListener(View.OnClickListener{
-        onClick = function() copyToClipboard(obj.optString("title", "") .. "\n" .. obj.optString("content", "")) end
+        onClick = function() copyToClipboard(obj.optString("title", "") .. "\n\n" .. obj.optString("content", "")) end
       })
       card.addView(btnCopy)
+
+      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
+      btnShare.setOnClickListener(View.OnClickListener{
+        onClick = function() shareOnWhatsApp(obj.optString("title", "") .. "\n\n" .. obj.optString("content", "") .. "\n\nShared via Islamic Hub Pro") end
+      })
+      card.addView(btnShare)
 
       local idxToRemove = i
       local btnRemove = createStyledButton("Remove Bookmark", c.bg, c.text)
@@ -2194,219 +2620,4 @@ local function openSettings()
     lblUrVoice.setTextColor(c.text)
     body.addView(lblUrVoice)
 
-    local voiceIds = {"mp3", "tts"}
-    local voiceNames = {"Human Voice (Jalandhry MP3 / TTS for others)", "Selected Translator Voice (Urdu TTS)"}
-    local spUrVoice = Spinner(service)
-    spUrVoice.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, voiceNames))
-    for i, id in ipairs(voiceIds) do
-      if id == savedUrduAudioMode then spUrVoice.setSelection(i - 1) end
-    end
-    body.addView(spUrVoice)
-
-    local lblTaf = TextView(service)
-    lblTaf.setText("\nSelect Urdu Tafseer:")
-    lblTaf.setTextColor(c.text)
-    body.addView(lblTaf)
-
-    local tafIds = {"ur-tafsir-ibn-kathir", "ur-tafsir-bayan-ul-quran", "ur-tazkirul-quran"}
-    local tafNames = {
-      "Tafseer Ibn-e-Kaseer (Urdu)",
-      "Bayan-ul-Quran (Dr. Israr Ahmad)",
-      "Tazkirul Quran (Maulana Wahiduddin Khan)"
-    }
-    local spTaf = Spinner(service)
-    spTaf.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, tafNames))
-    for i, id in ipairs(tafIds) do
-      if id == savedTafseer then spTaf.setSelection(i - 1) end
-    end
-    body.addView(spTaf)
-
-    local lblMode = TextView(service)
-    lblMode.setText("\nQuran Playback and Tafseer Mode:")
-    lblMode.setTextColor(c.text)
-    body.addView(lblMode)
-
-    local modeIds = {"ar", "ar_ur", "ar_ur_tafseer"}
-    local modeNames = {
-      "Arabic Tilawat Only",
-      "Arabic Tilawat + Urdu Translation",
-      "Arabic Tilawat + Urdu Translation + Tafseer"
-    }
-    local spMode = Spinner(service)
-    spMode.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, modeNames))
-    for i, id in ipairs(modeIds) do
-      if id == savedPlaybackMode then spMode.setSelection(i - 1) end
-    end
-    body.addView(spMode)
-
-    local lblAsr = TextView(service)
-    lblAsr.setText("\nAsr Prayer Calculation Method:")
-    lblAsr.setTextColor(c.text)
-    body.addView(lblAsr)
-
-    local asrSchools = {1, 0}
-    local asrNames = {"Hanafi (Standard Pakistan / India)", "Shafi / Maliki / Hanbali"}
-    local spAsr = Spinner(service)
-    spAsr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, asrNames))
-    if savedAsrSchool == 0 then spAsr.setSelection(1) else spAsr.setSelection(0) end
-    body.addView(spAsr)
-
-    local lblFont = TextView(service)
-    lblFont.setText("\nText Font Size:")
-    lblFont.setTextColor(c.text)
-    body.addView(lblFont)
-
-    local fontSizes = {16, 19, 22, 26}
-    local fontLabels = {"Small (16)", "Medium (19)", "Large (22)", "Extra Large (26)"}
-    local spFont = Spinner(service)
-    spFont.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, fontLabels))
-    for i, sz in ipairs(fontSizes) do
-      if sz == savedFontSize then spFont.setSelection(i - 1) end
-    end
-    body.addView(spFont)
-
-    local lblTheme = TextView(service)
-    lblTheme.setText("\nApp Theme:")
-    lblTheme.setTextColor(c.text)
-    body.addView(lblTheme)
-
-    local themeIds = {"dark", "light"}
-    local themeNames = {"Dark Mode", "Light Mode"}
-    local spTheme = Spinner(service)
-    spTheme.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, themeNames))
-    if savedTheme == "light" then spTheme.setSelection(1) else spTheme.setSelection(0) end
-    body.addView(spTheme)
-
-    local btnSave = createStyledButton("Save Settings", c.accent, c.btnText)
-    btnSave.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        savedTranslator = trIds[spTr.getSelectedItemPosition() + 1]
-        savedUrduAudioMode = voiceIds[spUrVoice.getSelectedItemPosition() + 1]
-        savedTafseer = tafIds[spTaf.getSelectedItemPosition() + 1]
-        savedPlaybackMode = modeIds[spMode.getSelectedItemPosition() + 1]
-        savedAsrSchool = asrSchools[spAsr.getSelectedItemPosition() + 1]
-        savedFontSize = fontSizes[spFont.getSelectedItemPosition() + 1]
-        savedTheme = themeIds[spTheme.getSelectedItemPosition() + 1]
-
-        editor.putString("translator", savedTranslator)
-          .putString("urdu_audio_mode", savedUrduAudioMode)
-          .putString("tafseer", savedTafseer)
-          .putString("playback_mode", savedPlaybackMode)
-          .putInt("asr_school", savedAsrSchool)
-          .putInt("font_size", savedFontSize)
-          .putString("theme", savedTheme)
-          .apply()
-        showToast("Settings Saved Successfully")
-      end
-    })
-    body.addView(btnSave)
-
-    local devCard = createCardContainer(c)
-    local devTv = TextView(service)
-    devTv.setText("Developer Info and Community\n\nDeveloped by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION .. "\nTelegram: Farhan Tech Lab")
-    devTv.setTextColor(c.text)
-    devTv.setTextSize(15)
-    devCard.addView(devTv)
-
-    local btnCheckUpd = createStyledButton("Check for Plugin Updates", c.accent, c.btnText)
-    btnCheckUpd.setOnClickListener(View.OnClickListener{
-      onClick = function() checkForUpdates(true) end
-    })
-    devCard.addView(btnCheckUpd)
-
-    local btnTg = createStyledButton("Join Telegram Channel (Farhan Tech Lab)", c.bg, c.text)
-    btnTg.setOnClickListener(View.OnClickListener{
-      onClick = function() openUrl(TELEGRAM_URL) end
-    })
-    devCard.addView(btnTg)
-
-    local btnWa = createStyledButton("WhatsApp Feedback", c.bg, c.text)
-    btnWa.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        openUrl("https://wa.me/" .. WHATSAPP_NUMBER .. "?text=" .. URLEncoder.encode("Assalam-o-Alaikum Hafiz Muhammad Farhan! Feedback regarding Islamic Hub Pro v" .. CURRENT_VERSION .. ":", "UTF-8"))
-      end
-    })
-    devCard.addView(btnWa)
-
-    body.addView(devCard)
-  end)
-end
-
--- Main Home Screen
-local function showMainMenu()
-  local c = getColors()
-  local dlg = newJieshuoDialog(APP_NAME)
-
-  local root = LinearLayout(service)
-  root.setOrientation(LinearLayout.VERTICAL)
-  root.setBackgroundColor(c.bg)
-  root.setPadding(28, 28, 28, 28)
-
-  local tvNotice = TextView(service)
-  tvNotice.setText("Join Telegram channel Farhan Tech Lab for latest plugin updates")
-  tvNotice.setTextColor(c.accent)
-  tvNotice.setTextSize(14)
-  tvNotice.setPadding(0, 0, 0, 14)
-  tvNotice.setOnClickListener(View.OnClickListener{
-    onClick = function() openUrl(TELEGRAM_URL) end
-  })
-  root.addView(tvNotice)
-
-  local scroll = ScrollView(service)
-  local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
-  scroll.setLayoutParams(slp)
-
-  local menuList = LinearLayout(service)
-  menuList.setOrientation(LinearLayout.VERTICAL)
-
-  local items = {
-    {label = "Holy Quran", fn = openHolyQuranMenu},
-    {label = "Hadith Books (Sihah-e-Sittah)", fn = openHadithSection},
-    {label = "6 Kalimas & Namaz Guide", fn = openKalimasAndNamaz},
-    {label = "Masnoon Duain", fn = openMasnoonDuain},
-    {label = "99 Asma-ul-Husna", fn = openAsmaUlHusna},
-    {label = "Live Prayer Times & Qibla", fn = openPrayerTimes},
-    {label = "Zakat Calculator", fn = openZakatCalculator},
-    {label = "Digital Tasbeeh Counter", fn = openDigitalTasbeeh},
-    {label = "My Bookmarks", fn = openBookmarksMenu},
-    {label = "Settings", fn = openSettings}
-  }
-
-  for _, item in ipairs(items) do
-    local btn = createStyledButton(item.label, c.card, c.text)
-    btn.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local ok, err = pcall(item.fn)
-        if not ok then
-          showToast("Error: " .. tostring(err))
-        end
-      end
-    })
-    menuList.addView(btn)
-  end
-
-  local btnExit = createStyledButton("Close Plugin", c.accent, c.btnText)
-  btnExit.setOnClickListener(View.OnClickListener{
-    onClick = function()
-      stopAllAudio()
-      dlg.dismiss()
-    end
-  })
-  menuList.addView(btnExit)
-
-  scroll.addView(menuList)
-  root.addView(scroll)
-
-  dlg.setView(root)
-  dlg.show()
-
-  if not updateCheckedOnBoot then
-    updateCheckedOnBoot = true
-    checkForUpdates(false)
-  end
-end
-
-local okStart, errStart = pcall(showMainMenu)
-if not okStart then
-  showToast("Startup Error: " .. tostring(errStart))
-end
+    local voiceIds = {"mp3",

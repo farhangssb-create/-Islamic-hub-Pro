@@ -9,19 +9,22 @@ import "android.graphics.drawable.*"
 import "android.media.*"
 import "android.speech.tts.*"
 import "android.net.*"
+import "android.location.*"
 import "java.net.*"
 import "java.io.*"
 import "java.util.*"
 import "java.text.*"
 import "org.json.*"
 
+local ctx = service or activity
+
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "3.4"
+local CURRENT_VERSION = "3.5"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_NUMBER = "923323424042"
 
-local prefs = service.getSharedPreferences("IslamicHubProPrefs_v3", 0)
+local prefs = ctx.getSharedPreferences("IslamicHubProPrefs_v3", 0)
 local editor = prefs.edit()
 
 -- Saved Preferences
@@ -35,6 +38,9 @@ local savedTheme = prefs.getString("theme", "dark")
 local savedCity = prefs.getString("city", "Rajanpur")
 local savedCountry = prefs.getString("country", "Pakistan")
 local savedAsrSchool = prefs.getInt("asr_school", 1)
+local savedAutoLocation = prefs.getBoolean("auto_location", true)
+local savedLat = tonumber(prefs.getString("last_lat", "")) or nil
+local savedLon = tonumber(prefs.getString("last_lon", "")) or nil
 
 -- Runtime State
 local mediaPlayer = nil
@@ -46,23 +52,29 @@ local autoPlayMode = "continuous"
 local updateCheckedOnBoot = false
 local ttsDoneCallback = nil
 local toneGen = nil
+local activeLocationManager = nil
+local activeLocationListener = nil
+local isRefreshingLocation = false
+
+local function playTone(toneType, durationMs, volume)
+  Handler(Looper.getMainLooper()).post(Runnable{
+    run = function()
+      pcall(function()
+        if toneGen == nil then
+          toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, volume or 65)
+        end
+        toneGen.startTone(toneType, durationMs or 40)
+      end)
+    end
+  })
+end
 
 local function playTapClickSound()
-  pcall(function()
-    if toneGen == nil then
-      toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
-    end
-    toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 40)
-  end)
+  playTone(ToneGenerator.TONE_PROP_BEEP, 40, 60)
 end
 
 local function playTargetDoneSound()
-  pcall(function()
-    if toneGen == nil then
-      toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
-    end
-    toneGen.startTone(ToneGenerator.TONE_PROP_ACK, 200)
-  end)
+  playTone(ToneGenerator.TONE_PROP_ACK, 200, 85)
 end
 
 local function getColors()
@@ -93,7 +105,7 @@ local function showToast(msg)
   Handler(Looper.getMainLooper()).post(Runnable{
     run = function()
       pcall(function()
-        Toast.makeText(service, tostring(msg), Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, tostring(msg or ""), Toast.LENGTH_SHORT).show()
       end)
     end
   })
@@ -101,23 +113,24 @@ end
 
 local function copyToClipboard(text, label)
   pcall(function()
-    local cm = service.getSystemService(Context.CLIPBOARD_SERVICE)
-    local clip = ClipData.newPlainText(label or "Islamic Hub Pro", tostring(text))
-    cm.setPrimaryClip(clip)
-    showToast("Copied to clipboard")
+    local cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
+    if cm then
+      local clip = ClipData.newPlainText(label or APP_NAME, tostring(text or ""))
+      cm.setPrimaryClip(clip)
+      showToast("Copied to clipboard")
+    end
   end)
 end
 
--- Direct Share on WhatsApp (with fallback chooser if WhatsApp is unavailable)
 local function shareOnWhatsApp(text)
-  local msg = tostring(text)
+  local msg = tostring(text or "")
   local sent = pcall(function()
     local intent = Intent(Intent.ACTION_SEND)
     intent.setType("text/plain")
     intent.setPackage("com.whatsapp")
     intent.putExtra(Intent.EXTRA_TEXT, msg)
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    service.startActivity(intent)
+    ctx.startActivity(intent)
   end)
   if not sent then
     pcall(function()
@@ -127,22 +140,22 @@ local function shareOnWhatsApp(text)
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       local chooser = Intent.createChooser(intent, "Share on WhatsApp")
       chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      service.startActivity(chooser)
+      ctx.startActivity(chooser)
     end)
   end
 end
 
 local function openUrl(urlStr)
   pcall(function()
-    local intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlStr))
+    local intent = Intent(Intent.ACTION_VIEW, Uri.parse(tostring(urlStr)))
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    service.startActivity(intent)
+    ctx.startActivity(intent)
   end)
 end
 
 local function newJieshuoDialog(titleStr)
-  local dlg = LuaDialog(service)
-  if titleStr and titleStr ~= "" then
+  local dlg = LuaDialog(ctx)
+  if titleStr and tostring(titleStr) ~= "" then
     dlg.setTitle(tostring(titleStr))
   end
   return dlg
@@ -169,12 +182,13 @@ local function httpGet(urlStr, callback)
     run = function()
       local result = nil
       local errMsg = nil
+      local conn = nil
       local ok, err = pcall(function()
-        local url = URL(urlStr)
-        local conn = url.openConnection()
+        local url = URL(tostring(urlStr))
+        conn = url.openConnection()
         conn.setConnectTimeout(12000)
         conn.setReadTimeout(15000)
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/3.4")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/" .. CURRENT_VERSION)
         local code = conn.getResponseCode()
         if code == 200 then
           local reader = BufferedReader(InputStreamReader(conn.getInputStream(), "UTF-8"))
@@ -184,23 +198,228 @@ local function httpGet(urlStr, callback)
             sb.append(line).append("\n")
             line = reader.readLine()
           end
-          reader.close()
+          pcall(function() reader.close() end)
           result = sb.toString()
         else
           errMsg = "HTTP Error: " .. tostring(code)
         end
-        conn.disconnect()
+      end)
+      pcall(function()
+        if conn then conn.disconnect() end
       end)
       if not ok then
         errMsg = tostring(err)
       end
       Handler(Looper.getMainLooper()).post(Runnable{
         run = function()
-          callback(result, errMsg)
+          if callback then callback(result, errMsg) end
         end
       })
     end
   }).start()
+end
+
+-- Distance in kilometers (Haversine) to detect city/location movement
+local function haversineKm(lat1, lon1, lat2, lon2)
+  if not lat1 or not lon1 or not lat2 or not lon2 then return 9999 end
+  local r = 6371.0
+  local dLat = math.rad(lat2 - lat1)
+  local dLon = math.rad(lon2 - lon1)
+  local a = math.sin(dLat / 2) ^ 2 +
+            math.cos(math.rad(lat1)) * math.cos(math.rad(lat2)) *
+            math.sin(dLon / 2) ^ 2
+  local c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+  return r * c
+end
+
+local function stopLocationUpdates()
+  pcall(function()
+    if activeLocationManager and activeLocationListener then
+      activeLocationManager.removeUpdates(activeLocationListener)
+    end
+  end)
+  activeLocationListener = nil
+  isRefreshingLocation = false
+end
+
+-- Reverse Geocode coordinates into City & Country with fallback
+local function resolveCityFromCoords(lat, lon, onResolved)
+  local geocodedCity = nil
+  local geocodedCountry = nil
+  pcall(function()
+    if Geocoder.isPresent() then
+      local gc = Geocoder(ctx, Locale.US)
+      local list = gc.getFromLocation(lat, lon, 1)
+      if list and list.size() > 0 then
+        local addr = list.get(0)
+        local cName = addr.getLocality() or addr.getSubAdminArea() or addr.getAdminArea()
+        local coName = addr.getCountryName()
+        if cName and tostring(cName):match("%S") then
+          geocodedCity = tostring(cName)
+        end
+        if coName and tostring(coName):match("%S") then
+          geocodedCountry = tostring(coName)
+        end
+      end
+    end
+  end)
+
+  if geocodedCity and geocodedCity ~= "" then
+    onResolved(geocodedCity, geocodedCountry or savedCountry)
+    return
+  end
+
+  -- Fallback to Aladhan city info by coordinates
+  local url = "https://api.aladhan.com/v1/timings?latitude=" .. tostring(lat) .. "&longitude=" .. tostring(lon) .. "&method=1&school=" .. tostring(savedAsrSchool)
+  httpGet(url, function(res)
+    local cityOut = savedCity
+    local countryOut = savedCountry
+    if res then
+      local ok, json = pcall(function() return JSONObject(res) end)
+      if ok and json and json.has("data") then
+        local meta = json.getJSONObject("data").optJSONObject("meta")
+        if meta then
+          local tz = meta.optString("timezone", "")
+          if tz:find("/", 1, true) then
+            local tail = tz:match("/([^/]+)$")
+            if tail and tail ~= "" then
+              cityOut = tail:gsub("_", " ")
+            end
+          end
+        end
+      end
+    end
+    onResolved(cityOut, countryOut)
+  end)
+end
+
+-- Automatic Fresh Location Refresh (GPS / Network)
+local function refreshCurrentLocation(forceRefresh, onComplete)
+  if isRefreshingLocation and not forceRefresh then
+    return
+  end
+  stopLocationUpdates()
+  isRefreshingLocation = true
+
+  local lm = nil
+  pcall(function()
+    lm = ctx.getSystemService(Context.LOCATION_SERVICE)
+  end)
+  activeLocationManager = lm
+
+  if not lm then
+    isRefreshingLocation = false
+    if onComplete then onComplete(false, savedCity, savedCountry, savedLat, savedLon, "Location service unavailable") end
+    return
+  end
+
+  local bestLoc = nil
+  local providers = {"gps", "network", "passive"}
+  for _, p in ipairs(providers) do
+    pcall(function()
+      if lm.isProviderEnabled(p) then
+        local last = lm.getLastKnownLocation(p)
+        if last ~= nil then
+          if bestLoc == nil or last.getAccuracy() < bestLoc.getAccuracy() then
+            bestLoc = last
+          end
+        end
+      end
+    end)
+  end
+
+  local function applyCoordinates(lat, lon, notifyChange)
+    local movedKm = haversineKm(savedLat, savedLon, lat, lon)
+    local cityChanged = false
+    resolveCityFromCoords(lat, lon, function(newCity, newCountry)
+      if newCity and newCity ~= "" and newCity ~= savedCity then
+        cityChanged = true
+      end
+      savedLat = lat
+      savedLon = lon
+      if newCity and newCity ~= "" then savedCity = newCity end
+      if newCountry and newCountry ~= "" then savedCountry = newCountry end
+
+      editor.putString("last_lat", tostring(savedLat))
+        .putString("last_lon", tostring(savedLon))
+        .putString("city", savedCity)
+        .putString("country", savedCountry)
+        .apply()
+
+      if notifyChange and (cityChanged or movedKm >= 3.0 or forceRefresh) then
+        showToast("Location updated: " .. savedCity .. ", " .. savedCountry)
+      end
+
+      if onComplete then
+        onComplete(true, savedCity, savedCountry, savedLat, savedLon, nil)
+      end
+    end)
+  end
+
+  local handledFix = false
+  local listener = LocationListener{
+    onLocationChanged = function(loc)
+      if loc and not handledFix then
+        handledFix = true
+        local lat = loc.getLatitude()
+        local lon = loc.getLongitude()
+        stopLocationUpdates()
+        Handler(Looper.getMainLooper()).post(Runnable{
+          run = function()
+            applyCoordinates(lat, lon, true)
+          end
+        })
+      end
+    end,
+    onStatusChanged = function(provider, status, extras) end,
+    onProviderEnabled = function(provider) end,
+    onProviderDisabled = function(provider) end
+  }
+  activeLocationListener = listener
+
+  local requestedAny = false
+  for _, p in ipairs({"network", "gps"}) do
+    pcall(function()
+      if lm.isProviderEnabled(p) then
+        lm.requestLocationUpdates(p, 1000, 50, listener, Looper.getMainLooper())
+        requestedAny = true
+      end
+    end)
+  end
+
+  if bestLoc ~= nil and not forceRefresh then
+    handledFix = true
+    stopLocationUpdates()
+    applyCoordinates(bestLoc.getLatitude(), bestLoc.getLongitude(), false)
+    return
+  end
+
+  if not requestedAny then
+    stopLocationUpdates()
+    if bestLoc ~= nil then
+      applyCoordinates(bestLoc.getLatitude(), bestLoc.getLongitude(), false)
+    else
+      if onComplete then
+        onComplete(false, savedCity, savedCountry, savedLat, savedLon, "GPS / Location is off. Using saved location: " .. savedCity)
+      end
+    end
+    return
+  end
+
+  -- Timeout fallback after 6 seconds so UI never hangs
+  Handler(Looper.getMainLooper()).postDelayed(Runnable{
+    run = function()
+      if not handledFix then
+        handledFix = true
+        stopLocationUpdates()
+        if bestLoc ~= nil then
+          applyCoordinates(bestLoc.getLatitude(), bestLoc.getLongitude(), false)
+        elseif onComplete then
+          onComplete(false, savedCity, savedCountry, savedLat, savedLon, "Using saved location: " .. savedCity)
+        end
+      end
+    end
+  }, 6000)
 end
 
 -- Audio & Dual-Language TTS Engine
@@ -208,14 +427,13 @@ local function stopAllAudio()
   isPlayingAudio = false
   ttsDoneCallback = nil
   if mediaPlayer ~= nil then
-    pcall(function()
-      if mediaPlayer.isPlaying() then
-        mediaPlayer.stop()
-      end
-      mediaPlayer.reset()
-      mediaPlayer.release()
-    end)
+    local mp = mediaPlayer
     mediaPlayer = nil
+    pcall(function()
+      if mp.isPlaying() then mp.stop() end
+      mp.reset()
+      mp.release()
+    end)
   end
   if ttsEngine ~= nil then
     pcall(function()
@@ -230,29 +448,33 @@ local function initTTS(onReady)
     return
   end
   pcall(function()
-    ttsEngine = TextToSpeech(service, TextToSpeech.OnInitListener{
+    ttsEngine = TextToSpeech(ctx, TextToSpeech.OnInitListener{
       onInit = function(status)
-        if status == TextToSpeech.SUCCESS then
-          ttsReady = true
-          pcall(function()
-            ttsEngine.setOnUtteranceCompletedListener(TextToSpeech.OnUtteranceCompletedListener{
-              onUtteranceCompleted = function(uttId)
-                Handler(Looper.getMainLooper()).post(Runnable{
-                  run = function()
-                    isPlayingAudio = false
-                    local cb = ttsDoneCallback
-                    ttsDoneCallback = nil
-                    if cb then cb() end
+        Handler(Looper.getMainLooper()).post(Runnable{
+          run = function()
+            if status == TextToSpeech.SUCCESS then
+              ttsReady = true
+              pcall(function()
+                ttsEngine.setOnUtteranceCompletedListener(TextToSpeech.OnUtteranceCompletedListener{
+                  onUtteranceCompleted = function(uttId)
+                    Handler(Looper.getMainLooper()).post(Runnable{
+                      run = function()
+                        isPlayingAudio = false
+                        local cb = ttsDoneCallback
+                        ttsDoneCallback = nil
+                        if cb then cb() end
+                      end
+                    })
                   end
                 })
-              end
-            })
-          end)
-          if onReady then onReady() end
-        else
-          ttsReady = false
-          showToast("TTS engine not available on this device")
-        end
+              end)
+              if onReady then onReady() end
+            else
+              ttsReady = false
+              showToast("TTS engine not available on this device")
+            end
+          end
+        })
       end
     })
   end)
@@ -261,7 +483,7 @@ end
 local function speakWithLocale(text, langCode, countryCode, onComplete)
   stopAllAudio()
   initTTS(function()
-    if not ttsReady then return end
+    if not ttsReady or not ttsEngine then return end
     isPlayingAudio = true
     ttsDoneCallback = onComplete
     pcall(function()
@@ -269,7 +491,7 @@ local function speakWithLocale(text, langCode, countryCode, onComplete)
       ttsEngine.setSpeechRate(currentSpeed)
       local map = HashMap()
       map.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "islamic_hub_utt")
-      ttsEngine.speak(tostring(text), TextToSpeech.QUEUE_FLUSH, map)
+      ttsEngine.speak(tostring(text or ""), TextToSpeech.QUEUE_FLUSH, map)
     end)
   end)
 end
@@ -278,7 +500,6 @@ local function speakUrduTTS(text, onComplete)
   speakWithLocale(text, "ur", "PK", onComplete)
 end
 
--- Speaks Arabic first in Arabic voice, then Urdu in Urdu voice with clean 200ms switch buffer
 local function speakArabicThenUrdu(arabicText, urduText, onAllDone)
   local ar = tostring(arabicText or ""):match("^%s*(.-)%s*$")
   local ur = tostring(urduText or ""):match("^%s*(.-)%s*$")
@@ -294,6 +515,8 @@ local function speakArabicThenUrdu(arabicText, urduText, onAllDone)
     speakWithLocale(ar, "ar", "SA", onAllDone)
   elseif ur ~= "" then
     speakWithLocale(ur, "ur", "PK", onAllDone)
+  elseif onAllDone then
+    onAllDone()
   end
 end
 
@@ -306,7 +529,7 @@ local function playAudioUrl(urlStr, onComplete, onError)
         local mp = MediaPlayer()
         mediaPlayer = mp
         mp.setAudioStreamType(AudioManager.STREAM_MUSIC)
-        mp.setDataSource(urlStr)
+        mp.setDataSource(tostring(urlStr))
         mp.setOnPreparedListener(MediaPlayer.OnPreparedListener{
           onPrepared = function(player)
             pcall(function()
@@ -316,7 +539,7 @@ local function playAudioUrl(urlStr, onComplete, onError)
                 player.setPlaybackParams(sp)
               end
             end)
-            player.start()
+            pcall(function() player.start() end)
           end
         })
         mp.setOnCompletionListener(MediaPlayer.OnCompletionListener{
@@ -354,12 +577,8 @@ local function findScriptFilePath()
   local ok, info = pcall(function() return debug.getinfo(1, "S") end)
   if ok and info and info.source then
     local src = info.source
-    if src:sub(1, 1) == "@" then
-      src = src:sub(2)
-    end
-    if src:sub(1, 1) == "/" then
-      table.insert(candidatePaths, src)
-    end
+    if src:sub(1, 1) == "@" then src = src:sub(2) end
+    if src:sub(1, 1) == "/" then table.insert(candidatePaths, src) end
   end
 
   local baseDirs = {
@@ -370,11 +589,7 @@ local function findScriptFilePath()
     "/sdcard/Jieshuo/Plugins"
   }
   local fileNames = {
-    "main.lua",
-    "init.lua",
-    "Islamic Hub Pro.lua",
-    "Islamic_Hub_Pro.lua",
-    "islamic_hub_pro.lua"
+    "main.lua", "init.lua", "Islamic Hub Pro.lua", "Islamic_Hub_Pro.lua", "islamic_hub_pro.lua"
   }
 
   for _, dir in ipairs(baseDirs) do
@@ -405,7 +620,7 @@ local function findScriptFilePath()
       local valid = false
       pcall(function()
         local br = BufferedReader(FileReader(f))
-        for i = 1, 25 do
+        for i = 1, 30 do
           local line = br.readLine()
           if line == nil then break end
           if line:find("Islamic Hub Pro", 1, true) then
@@ -415,9 +630,7 @@ local function findScriptFilePath()
         end
         br.close()
       end)
-      if valid then
-        return path
-      end
+      if valid then return path end
     end
   end
   return nil
@@ -442,15 +655,121 @@ local function compareVersions(v1, v2)
   return 0
 end
 
+-- UI Helpers
+local function createStyledButton(text, bgColor, textColor)
+  local btn = Button(ctx)
+  btn.setText(tostring(text))
+  btn.setAllCaps(false)
+  btn.setTextSize(16)
+  btn.setTextColor(textColor)
+  local gd = GradientDrawable()
+  gd.setColor(bgColor)
+  gd.setCornerRadius(14)
+  btn.setBackground(gd)
+  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+  lp.setMargins(0, 8, 0, 8)
+  btn.setLayoutParams(lp)
+  btn.setPadding(22, 20, 22, 20)
+  return btn
+end
+
+local function createCardContainer(c)
+  local layout = LinearLayout(ctx)
+  layout.setOrientation(LinearLayout.VERTICAL)
+  local gd = GradientDrawable()
+  gd.setColor(c.card)
+  gd.setCornerRadius(16)
+  gd.setStroke(2, c.border)
+  layout.setBackground(gd)
+  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+  lp.setMargins(0, 10, 0, 10)
+  layout.setLayoutParams(lp)
+  layout.setPadding(22, 22, 22, 22)
+  return layout
+end
+
+local function showOverlayDialog(titleText, buildContentFn, onDismissFn)
+  local c = getColors()
+  local dlg = newJieshuoDialog("")
+  local root = LinearLayout(ctx)
+  root.setOrientation(LinearLayout.VERTICAL)
+  root.setBackgroundColor(c.bg)
+  root.setPadding(24, 24, 24, 24)
+
+  local btnBack = createStyledButton("Go Back", c.accent, c.btnText)
+  btnBack.setOnClickListener(View.OnClickListener{
+    onClick = function()
+      stopAllAudio()
+      dlg.dismiss()
+    end
+  })
+  root.addView(btnBack)
+
+  if titleText and tostring(titleText) ~= "" then
+    local tvHeading = TextView(ctx)
+    tvHeading.setText(tostring(titleText))
+    tvHeading.setTextSize(19)
+    tvHeading.setTypeface(nil, Typeface.BOLD)
+    tvHeading.setTextColor(c.accent)
+    tvHeading.setPadding(4, 10, 4, 14)
+    root.addView(tvHeading)
+  end
+
+  local scroll = ScrollView(ctx)
+  local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
+  scroll.setLayoutParams(slp)
+
+  local body = LinearLayout(ctx)
+  body.setOrientation(LinearLayout.VERTICAL)
+  if buildContentFn then
+    buildContentFn(body, c, dlg)
+  end
+  scroll.addView(body)
+  root.addView(scroll)
+
+  dlg.setOnDismissListener(DialogInterface.OnDismissListener{
+    onDismiss = function()
+      stopAllAudio()
+      stopLocationUpdates()
+      if onDismissFn then onDismissFn() end
+    end
+  })
+
+  dlg.setView(root)
+  dlg.show()
+  return dlg
+end
+
+local function showRetryDialog(titleText, errorMessage, retryFn)
+  showOverlayDialog(titleText, function(body, c, dlg)
+    local card = createCardContainer(c)
+    local tvErr = TextView(ctx)
+    tvErr.setText(tostring(errorMessage or "An error occurred."))
+    tvErr.setTextColor(c.text)
+    tvErr.setTextSize(savedFontSize)
+    card.addView(tvErr)
+    body.addView(card)
+
+    local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", c.accent, c.btnText)
+    btnRetry.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        dlg.dismiss()
+        if retryFn then retryFn() end
+      end
+    })
+    body.addView(btnRetry)
+  end)
+end
+
 local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
   local c = getColors()
   local dlg = newJieshuoDialog("")
-  local root = LinearLayout(service)
+  local root = LinearLayout(ctx)
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
   root.setPadding(30, 30, 30, 30)
 
-  local titleTv = TextView(service)
+  local titleTv = TextView(ctx)
   titleTv.setText("Update Available: v" .. tostring(remoteVersion))
   titleTv.setTextSize(19)
   titleTv.setTypeface(nil, Typeface.BOLD)
@@ -458,33 +777,33 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
   titleTv.setPadding(0, 0, 0, 10)
   root.addView(titleTv)
 
-  local sub = TextView(service)
+  local sub = TextView(ctx)
   sub.setText("Current Version: v" .. CURRENT_VERSION .. "\n\nWhat's New:")
   sub.setTextSize(15)
   sub.setTextColor(c.subtext)
   sub.setPadding(0, 0, 0, 10)
   root.addView(sub)
 
-  local scroll = ScrollView(service)
+  local scroll = ScrollView(ctx)
   local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 420)
   scroll.setLayoutParams(lp)
   scroll.setBackgroundColor(c.card)
   scroll.setPadding(20, 20, 20, 20)
 
-  local notesTv = TextView(service)
+  local notesTv = TextView(ctx)
   notesTv.setText(tostring(releaseNotes or "Bug fixes and improvements."))
   notesTv.setTextSize(15)
   notesTv.setTextColor(c.text)
   scroll.addView(notesTv)
   root.addView(scroll)
 
-  local btnUpdate = Button(service)
+  local btnUpdate = Button(ctx)
   btnUpdate.setText("Update Now")
   btnUpdate.setAllCaps(false)
   btnUpdate.setBackgroundColor(c.accent)
   btnUpdate.setTextColor(c.btnText)
 
-  local btnLater = Button(service)
+  local btnLater = Button(ctx)
   btnLater.setText("Later")
   btnLater.setAllCaps(false)
   btnLater.setBackgroundColor(c.card)
@@ -495,19 +814,20 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
       btnUpdate.setEnabled(false)
       btnUpdate.setText("Downloading...")
       httpGet(downloadUrl, function(codeData, err)
-        if codeData and #codeData > 200 then
+        if codeData and #tostring(codeData) > 200 then
           local targetPath = findScriptFilePath()
           if targetPath then
             local wrote = pcall(function()
-              local fw = OutputStreamWriter(FileOutputStream(targetPath, false), "UTF-8")
-              fw.write(codeData)
+              local fos = FileOutputStream(targetPath, false)
+              local fw = OutputStreamWriter(fos, "UTF-8")
+              fw.write(tostring(codeData))
               fw.flush()
               fw.close()
             end)
             if wrote then
               dlg.dismiss()
               local okDlg = newJieshuoDialog("Update Successful")
-              okDlg.setMessage("Islamic Hub Pro has been updated to Version " .. tostring(remoteVersion) .. " directly at:\n" .. targetPath .. "\n\nPlease reopen the plugin to apply changes.")
+              okDlg.setMessage("Islamic Hub Pro has been updated to Version " .. tostring(remoteVersion) .. " at:\n" .. targetPath .. "\n\nPlease reopen the plugin to apply changes.")
               okDlg.setPositiveButton("OK", nil)
               okDlg.show()
               return
@@ -516,7 +836,7 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
           copyToClipboard(codeData, "Islamic Hub Pro v" .. tostring(remoteVersion))
           dlg.dismiss()
           local clipDlg = newJieshuoDialog("Update Downloaded")
-          clipDlg.setMessage("Could not locate plugin path automatically. The v" .. tostring(remoteVersion) .. " code has been copied to your clipboard. Please paste it into main.lua.")
+          clipDlg.setMessage("Could not locate plugin path automatically. The v" .. tostring(remoteVersion) .. " code has been copied to your clipboard.")
           clipDlg.setPositiveButton("OK", nil)
           clipDlg.show()
         else
@@ -539,9 +859,7 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
 end
 
 local function checkForUpdates(manual)
-  if manual then
-    showToast("Checking for updates...")
-  end
+  if manual then showToast("Checking for updates...") end
   httpGet(VERSION_JSON_URL .. "?t=" .. tostring(System.currentTimeMillis()), function(body, err)
     if not body then
       if manual then showToast("Unable to check updates: " .. tostring(err)) end
@@ -574,8 +892,8 @@ end
 local function saveBookmark(title, content, category)
   local arr = getBookmarks()
   local obj = JSONObject()
-  obj.put("title", tostring(title))
-  obj.put("content", tostring(content))
+  obj.put("title", tostring(title or ""))
+  obj.put("content", tostring(content or ""))
   obj.put("category", tostring(category or "General"))
   arr.put(obj)
   editor.putString("bookmarks_json", arr.toString()).apply()
@@ -591,112 +909,6 @@ local function removeBookmarkAt(indexZeroBased)
     end
   end
   editor.putString("bookmarks_json", newArr.toString()).apply()
-end
-
--- UI Helpers
-local function createStyledButton(text, bgColor, textColor)
-  local btn = Button(service)
-  btn.setText(text)
-  btn.setAllCaps(false)
-  btn.setTextSize(16)
-  btn.setTextColor(textColor)
-  local gd = GradientDrawable()
-  gd.setColor(bgColor)
-  gd.setCornerRadius(14)
-  btn.setBackground(gd)
-  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-  lp.setMargins(0, 8, 0, 8)
-  btn.setLayoutParams(lp)
-  btn.setPadding(22, 20, 22, 20)
-  return btn
-end
-
-local function createCardContainer(c)
-  local layout = LinearLayout(service)
-  layout.setOrientation(LinearLayout.VERTICAL)
-  local gd = GradientDrawable()
-  gd.setColor(c.card)
-  gd.setCornerRadius(16)
-  gd.setStroke(2, c.border)
-  layout.setBackground(gd)
-  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-  lp.setMargins(0, 10, 0, 10)
-  layout.setLayoutParams(lp)
-  layout.setPadding(22, 22, 22, 22)
-  return layout
-end
-
--- Go Back First, Heading Second Overlay Dialog
-local function showOverlayDialog(titleText, buildContentFn, onDismissFn)
-  local c = getColors()
-  local dlg = newJieshuoDialog("")
-  local root = LinearLayout(service)
-  root.setOrientation(LinearLayout.VERTICAL)
-  root.setBackgroundColor(c.bg)
-  root.setPadding(24, 24, 24, 24)
-
-  -- First Focus: Go Back Button
-  local btnBack = createStyledButton("Go Back", c.accent, c.btnText)
-  btnBack.setOnClickListener(View.OnClickListener{
-    onClick = function()
-      stopAllAudio()
-      dlg.dismiss()
-    end
-  })
-  root.addView(btnBack)
-
-  -- Second Focus: Screen Heading
-  if titleText and titleText ~= "" then
-    local tvHeading = TextView(service)
-    tvHeading.setText(tostring(titleText))
-    tvHeading.setTextSize(19)
-    tvHeading.setTypeface(nil, Typeface.BOLD)
-    tvHeading.setTextColor(c.accent)
-    tvHeading.setPadding(4, 10, 4, 14)
-    root.addView(tvHeading)
-  end
-
-  local scroll = ScrollView(service)
-  local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
-  scroll.setLayoutParams(slp)
-
-  local body = LinearLayout(service)
-  body.setOrientation(LinearLayout.VERTICAL)
-  buildContentFn(body, c, dlg)
-  scroll.addView(body)
-  root.addView(scroll)
-
-  dlg.setOnDismissListener(DialogInterface.OnDismissListener{
-    onDismiss = function()
-      stopAllAudio()
-      if onDismissFn then onDismissFn() end
-    end
-  })
-
-  dlg.setView(root)
-  dlg.show()
-  return dlg
-end
-
-local function showRetryDialog(titleText, errorMessage, retryFn)
-  showOverlayDialog(titleText, function(body, c, dlg)
-    local card = createCardContainer(c)
-    local tvErr = TextView(service)
-    tvErr.setText(tostring(errorMessage))
-    tvErr.setTextColor(c.text)
-    tvErr.setTextSize(savedFontSize)
-    card.addView(tvErr)
-    body.addView(card)
-
-    local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", c.accent, c.btnText)
-    btnRetry.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        dlg.dismiss()
-        if retryFn then retryFn() end
-      end
-    })
-    body.addView(btnRetry)
-  end)
 end
 
 local SURAH_NAMES = {
@@ -725,11 +937,10 @@ local SURAH_NAMES = {
   "111. Al-Masad", "112. Al-Ikhlas", "113. Al-Falaq", "114. An-Nas"
 }
 
--- Reliable Tafseer Viewer with CDN + Fallback + Retry
 local function openTafseerDialog(surahNum, ayahNum, surahName)
   local verseKey = tostring(surahNum) .. ":" .. tostring(ayahNum)
   showOverlayDialog("Tafseer - " .. surahName .. " (" .. verseKey .. ")", function(body, c)
-    local statusTv = TextView(service)
+    local statusTv = TextView(ctx)
     statusTv.setText("Loading Tafseer...")
     statusTv.setTextSize(savedFontSize)
     statusTv.setTextColor(c.text)
@@ -802,11 +1013,13 @@ local function openTafseerDialog(surahNum, ayahNum, surahName)
   end)
 end
 
--- Forward declaration for Surah navigation
 local fetchSurahAndOpen
 
--- Quran Reader (with Bismillah, Resume, Direct WhatsApp Share & Next/Prev Surah)
 local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
+  if not ayahsList or #ayahsList == 0 then
+    showToast("No verses available to display")
+    return
+  end
   local currentIndex = startIndex or 1
   if currentIndex < 1 then currentIndex = 1 end
   if currentIndex > #ayahsList then currentIndex = #ayahsList end
@@ -814,7 +1027,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
 
   showOverlayDialog(titleLabel, function(body, c, dlg)
     local audioCard = createCardContainer(c)
-    local audioStatus = TextView(service)
+    local audioStatus = TextView(ctx)
     audioStatus.setText("Audio Ready")
     audioStatus.setTextColor(c.subtext)
     audioStatus.setTextSize(14)
@@ -834,13 +1047,13 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     body.addView(audioCard)
 
     local card = createCardContainer(c)
-    local tvMeta = TextView(service)
+    local tvMeta = TextView(ctx)
     tvMeta.setTextSize(15)
     tvMeta.setTextColor(c.accent)
     tvMeta.setTypeface(nil, Typeface.BOLD)
     card.addView(tvMeta)
 
-    local tvContent = TextView(service)
+    local tvContent = TextView(ctx)
     tvContent.setTextSize(savedFontSize + 2)
     tvContent.setTextColor(c.text)
     tvContent.setPadding(0, 16, 0, 16)
@@ -868,7 +1081,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     body.addView(btnShareWa)
     body.addView(btnBookmark)
 
-    -- Next / Previous Surah Navigation (when reading by Surah)
     if resumeMeta and resumeMeta.kind == "surah" then
       local sId = resumeMeta.id
       if sId < 114 then
@@ -919,7 +1131,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         btnSwipeLang.setText("Switch to Urdu Translation")
       end
 
-      -- Save Resume State
       local labelSuffix = item.isBismillah and "Bismillah" or ("Ayah " .. tostring(item.numberInSurah))
       if resumeMeta and resumeMeta.kind == "juz" then
         editor.putString("quran_resume_kind", "juz")
@@ -960,22 +1171,25 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         end
       end
 
+      if savedPlaybackMode == "ar" then
+        playAudioUrl(arUrl, afterAyahDone, function()
+          audioStatus.setText("Audio stream error")
+        end)
+        return
+      end
+
       playAudioUrl(arUrl, function()
-        if savedPlaybackMode == "ar_ur" or savedPlaybackMode == "ar_ur_tafseer" then
-          showingTranslation = true
-          updateView()
-          if savedUrduAudioMode == "tts" or savedTranslator ~= "ur.jalandhry" then
-            audioStatus.setText("Speaking Selected Urdu Translation (TTS)...")
-            speakUrduTTS(item.urdu, afterAyahDone)
-          else
-            audioStatus.setText("Playing Urdu Translation (Human Voice)...")
-            local urUrl = "https://cdn.islamic.network/quran/audio/64/ur.khan/" .. tostring(item.number) .. ".mp3"
-            playAudioUrl(urUrl, afterAyahDone, function()
-              speakUrduTTS(item.urdu, afterAyahDone)
-            end)
-          end
+        showingTranslation = true
+        updateView()
+        if savedUrduAudioMode == "tts" or savedTranslator ~= "ur.jalandhry" then
+          audioStatus.setText("Speaking Selected Urdu Translation (TTS)...")
+          speakUrduTTS(item.urdu, afterAyahDone)
         else
-          afterAyahDone()
+          audioStatus.setText("Playing Urdu Translation (Human Voice)...")
+          local urUrl = "https://cdn.islamic.network/quran/audio/64/ur.khan/" .. tostring(item.number) .. ".mp3"
+          playAudioUrl(urUrl, afterAyahDone, function()
+            speakUrduTTS(item.urdu, afterAyahDone)
+          end)
         end
       end, function()
         audioStatus.setText("Audio stream error")
@@ -1049,7 +1263,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
 
     btnJump.setOnClickListener(View.OnClickListener{
       onClick = function()
-        local input = EditText(service)
+        local input = EditText(ctx)
         input.setHint("Enter item number (1 - " .. #ayahsList .. ")")
         input.setInputType(2)
         local jDlg = newJieshuoDialog("Go to Ayat")
@@ -1169,7 +1383,6 @@ fetchSurahAndOpen = function(surahNum, startAyah, isRawIndex)
     local sName = SURAH_NAMES[surahNum] or ("Surah " .. tostring(surahNum))
     local list = {}
 
-    -- Add Bismillah at start of every Surah except Surah Al-Fatihah (1) and Surah At-Tawbah (9)
     local hasAddedBismillah = false
     if surahNum ~= 1 and surahNum ~= 9 then
       table.insert(list, makeBismillahItem(surahNum, sName))
@@ -1180,12 +1393,12 @@ fetchSurahAndOpen = function(surahNum, startAyah, isRawIndex)
       local a = arAyahs.getJSONObject(i)
       local u = urAyahs.getJSONObject(i)
       table.insert(list, {
-        number = a.getInt("number"),
-        numberInSurah = a.getInt("numberInSurah"),
+        number = a.optInt("number", 1),
+        numberInSurah = a.optInt("numberInSurah", i + 1),
         surahNum = surahNum,
         surahName = sName,
-        arabic = a.getString("text"),
-        urdu = u.getString("text"),
+        arabic = a.optString("text", ""),
+        urdu = u.optString("text", ""),
         isBismillah = false
       })
     end
@@ -1231,22 +1444,21 @@ local function fetchJuzAndOpen(juzNum, startIndex)
         local a = arAyahs.getJSONObject(i)
         local u = urAyahs.getJSONObject(i)
         local sObj = a.getJSONObject("surah")
-        local sNum = sObj.getInt("number")
-        local aInSurah = a.getInt("numberInSurah")
-        local sName = SURAH_NAMES[sNum] or sObj.getString("englishName")
+        local sNum = sObj.optInt("number", 1)
+        local aInSurah = a.optInt("numberInSurah", 1)
+        local sName = SURAH_NAMES[sNum] or sObj.optString("englishName", "Surah")
 
-        -- Insert Bismillah whenever a new Surah begins (except Surah 1 and 9)
         if aInSurah == 1 and sNum ~= 1 and sNum ~= 9 then
           table.insert(list, makeBismillahItem(sNum, sName))
         end
 
         table.insert(list, {
-          number = a.getInt("number"),
+          number = a.optInt("number", 1),
           numberInSurah = aInSurah,
           surahNum = sNum,
           surahName = sName,
-          arabic = a.getString("text"),
-          urdu = u.getString("text"),
+          arabic = a.optString("text", ""),
+          urdu = u.optString("text", ""),
           isBismillah = false
         })
       end
@@ -1255,7 +1467,6 @@ local function fetchJuzAndOpen(juzNum, startIndex)
   end)
 end
 
--- Holy Quran Section (with Direct Resume & Quick Surahs Dropdown)
 local function openHolyQuranMenu()
   showOverlayDialog("Holy Quran", function(body, c)
     local resumeLabel = prefs.getString("quran_resume_label", "")
@@ -1277,23 +1488,18 @@ local function openHolyQuranMenu()
       body.addView(btnResume)
     end
 
-    -- Quick Surahs Dropdown
-    local lblQuick = TextView(service)
+    local lblQuick = TextView(ctx)
     lblQuick.setText("\nQuick Surahs (Daily Recitation):")
     lblQuick.setTextColor(c.text)
     body.addView(lblQuick)
 
     local quickSurahIds = {18, 36, 55, 56, 67, 73}
     local quickSurahNames = {
-      "18. Surah Al-Kahf",
-      "36. Surah Ya-Sin",
-      "55. Surah Ar-Rahman",
-      "56. Surah Al-Waqi'ah",
-      "67. Surah Al-Mulk",
-      "73. Surah Al-Muzzammil"
+      "18. Surah Al-Kahf", "36. Surah Ya-Sin", "55. Surah Ar-Rahman",
+      "56. Surah Al-Waqi'ah", "67. Surah Al-Mulk", "73. Surah Al-Muzzammil"
     }
-    local spQuick = Spinner(service)
-    spQuick.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, quickSurahNames))
+    local spQuick = Spinner(ctx)
+    spQuick.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, quickSurahNames))
     body.addView(spQuick)
 
     local btnOpenQuick = createStyledButton("Open Quick Surah", c.accent, c.btnText)
@@ -1305,34 +1511,39 @@ local function openHolyQuranMenu()
     })
     body.addView(btnOpenQuick)
 
-    local lblQari = TextView(service)
+    local lblQari = TextView(ctx)
     lblQari.setText("\nSelect Qari (Reciter):")
     lblQari.setTextColor(c.text)
     body.addView(lblQari)
 
     local qariIds = {"ar.alafasy", "ar.abdulbasitmurattal", "ar.abdulsamad", "ar.husary", "ar.minshawi", "ar.saoodshuraym", "ar.mahermuaiqly", "ar.ahmedajamy"}
     local qariNames = {"Mishary Rashid Alafasy", "Abdul Basit (Murattal)", "Abdul Basit (Mujawwad)", "Mahmoud Khalil Al-Husary", "Mohamed Siddiq Al-Minshawi", "Saud Al-Shuraim", "Maher Al-Muaiqly", "Ahmed Al-Ajmy"}
-    local spQari = Spinner(service)
-    spQari.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, qariNames))
+    local spQari = Spinner(ctx)
+    spQari.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, qariNames))
+    local qariInitDone = false
     for i, id in ipairs(qariIds) do
       if id == savedQari then spQari.setSelection(i - 1) end
     end
     spQari.setOnItemSelectedListener(AdapterView.OnItemSelectedListener{
       onItemSelected = function(parent, view, pos, id)
-        savedQari = qariIds[pos + 1]
+        if not qariInitDone then
+          qariInitDone = true
+          return
+        end
+        savedQari = qariIds[pos + 1] or "ar.alafasy"
         editor.putString("qari", savedQari).apply()
       end,
       onNothingSelected = function() end
     })
     body.addView(spQari)
 
-    local lblSurah = TextView(service)
+    local lblSurah = TextView(ctx)
     lblSurah.setText("\nSelect Surah (1 - 114):")
     lblSurah.setTextColor(c.text)
     body.addView(lblSurah)
 
-    local spSurah = Spinner(service)
-    spSurah.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, SURAH_NAMES))
+    local spSurah = Spinner(ctx)
+    spSurah.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, SURAH_NAMES))
     body.addView(spSurah)
 
     local btnOpenSurah = createStyledButton("Open Selected Surah", c.accent, c.btnText)
@@ -1343,15 +1554,15 @@ local function openHolyQuranMenu()
     })
     body.addView(btnOpenSurah)
 
-    local lblPara = TextView(service)
+    local lblPara = TextView(ctx)
     lblPara.setText("\nSelect Para (Juz 1 - 30):")
     lblPara.setTextColor(c.text)
     body.addView(lblPara)
 
     local paraList = {}
     for i = 1, 30 do table.insert(paraList, "Para / Juz " .. tostring(i)) end
-    local spPara = Spinner(service)
-    spPara.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, paraList))
+    local spPara = Spinner(ctx)
+    spPara.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, paraList))
     body.addView(spPara)
 
     local btnOpenPara = createStyledButton("Open Selected Para", c.card, c.text)
@@ -1362,12 +1573,12 @@ local function openHolyQuranMenu()
     })
     body.addView(btnOpenPara)
 
-    local lblSearch = TextView(service)
+    local lblSearch = TextView(ctx)
     lblSearch.setText("\nSearch in Quran (English / Arabic):")
     lblSearch.setTextColor(c.text)
     body.addView(lblSearch)
 
-    local etSearch = EditText(service)
+    local etSearch = EditText(ctx)
     etSearch.setHint("e.g. patience, mercy, Allah")
     body.addView(etSearch)
 
@@ -1401,11 +1612,11 @@ local function openHolyQuranMenu()
             for i = 0, limit - 1 do
               local m = matches.getJSONObject(i)
               local sObj = m.getJSONObject("surah")
-              local sNum = sObj.getInt("number")
-              local aNum = m.getInt("numberInSurah")
+              local sNum = sObj.optInt("number", 1)
+              local aNum = m.optInt("numberInSurah", 1)
               local card = createCardContainer(sc)
-              local tv = TextView(service)
-              tv.setText((SURAH_NAMES[sNum] or sObj.getString("englishName")) .. " - Ayah " .. aNum .. "\n\n" .. m.getString("text"))
+              local tv = TextView(ctx)
+              tv.setText((SURAH_NAMES[sNum] or sObj.optString("englishName", "Surah")) .. " - Ayah " .. aNum .. "\n\n" .. m.optString("text", ""))
               tv.setTextColor(sc.text)
               tv.setTextSize(16)
               card.addView(tv)
@@ -1425,7 +1636,6 @@ local function openHolyQuranMenu()
   end)
 end
 
--- Hadith Books Section (with Arabic + Urdu, Dual TTS, Keyword Search & WhatsApp Share)
 local function openHadithSection()
   local books = {
     {name = "Sahih al-Bukhari", urSlug = "urd-bukhari", arSlug = "ara-bukhari", count = 7563},
@@ -1440,13 +1650,13 @@ local function openHadithSection()
     local b = books[bookIdx]
     if not b then return end
     showOverlayDialog(b.name .. " - Hadith #" .. tostring(hNum), function(hBody, hc)
-      local tvArabic = TextView(service)
+      local tvArabic = TextView(ctx)
       tvArabic.setText("Loading Arabic & Urdu Hadith...")
       tvArabic.setTextSize(savedFontSize + 1)
       tvArabic.setTextColor(hc.text)
       hBody.addView(tvArabic)
 
-      local tvUrdu = TextView(service)
+      local tvUrdu = TextView(ctx)
       tvUrdu.setText("")
       tvUrdu.setTextSize(savedFontSize)
       tvUrdu.setTextColor(hc.text)
@@ -1613,9 +1823,7 @@ local function openHadithSection()
     if hResumeLabel ~= "" and hResumeBook > 0 then
       local btnResumeH = createStyledButton("Resume: " .. hResumeLabel, c.accent, c.btnText)
       btnResumeH.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          loadHadithViewer(hResumeBook, hResumeNum)
-        end
+        onClick = function() loadHadithViewer(hResumeBook, hResumeNum) end
       })
       body.addView(btnResumeH)
     end
@@ -1623,16 +1831,16 @@ local function openHadithSection()
     local bookNames = {}
     for _, b in ipairs(books) do table.insert(bookNames, b.name) end
 
-    local lblB = TextView(service)
+    local lblB = TextView(ctx)
     lblB.setText("\nSelect Hadith Book:")
     lblB.setTextColor(c.text)
     body.addView(lblB)
 
-    local spBook = Spinner(service)
-    spBook.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, bookNames))
+    local spBook = Spinner(ctx)
+    spBook.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, bookNames))
     body.addView(spBook)
 
-    local etNum = EditText(service)
+    local etNum = EditText(ctx)
     etNum.setHint("Enter Hadith Number (e.g. 1)")
     etNum.setInputType(2)
     body.addView(etNum)
@@ -1647,13 +1855,12 @@ local function openHadithSection()
     })
     body.addView(btnRead)
 
-    -- Keyword Search in Selected Book (supports both Urdu and Arabic queries)
-    local lblSearchH = TextView(service)
+    local lblSearchH = TextView(ctx)
     lblSearchH.setText("\nSearch Hadith by Keyword (Urdu / Arabic):")
     lblSearchH.setTextColor(c.text)
     body.addView(lblSearchH)
 
-    local etSearchH = EditText(service)
+    local etSearchH = EditText(ctx)
     etSearchH.setHint("e.g. نماز, روزہ, والدین, صبر")
     body.addView(etSearchH)
 
@@ -1705,7 +1912,7 @@ local function openHadithSection()
           showOverlayDialog("Search Results (" .. #found .. "): " .. kw, function(sBody, sc)
             for _, item in ipairs(found) do
               local card = createCardContainer(sc)
-              local tv = TextView(service)
+              local tv = TextView(ctx)
               tv.setText(b.name .. " - Hadith #" .. tostring(item.num) .. "\n\n" .. item.text)
               tv.setTextColor(sc.text)
               tv.setTextSize(16)
@@ -1733,44 +1940,15 @@ local function openHadithSection()
   end)
 end
 
--- Offline 6 Kalimas & Namaz Guide (with Resume, Dual TTS & WhatsApp Share)
 local function openKalimasAndNamaz()
   local kalimas = {
-    {
-      title = "1st Kalima (Tayyab)",
-      ar = "لَا إِلٰهَ إِلَّا اللهُ مُحَمَّدٌ رَّسُولُ اللهِ",
-      ur = "اللہ کے سوا کوئی معبود نہیں، حضرت محمد صلی اللہ علیہ وسلم اللہ کے رسول ہیں۔"
-    },
-    {
-      title = "2nd Kalima (Shahadat)",
-      ar = "أَشْهَدُ أَنْ لَّا إِلٰهَ إِلَّا اللهُ وَحْدَهُ لَا شَرِيكَ لَهُ وَأَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ",
-      ur = "میں گواہی دیتا ہوں کہ اللہ کے سوا کوئی معبود نہیں، وہ اکیلا ہے اس کا کوئی شریک نہیں، اور میں گواہی دیتا ہوں کہ حضرت محمد صلی اللہ علیہ وسلم اللہ کے بندے اور رسول ہیں۔"
-    },
-    {
-      title = "3rd Kalima (Tamjeed)",
-      ar = "سُبْحَانَ اللهِ وَالْحَمْدُ لِلّٰهِ وَلَا إِلٰهَ إِلَّا اللهُ وَاللهُ أَكْبَرُ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ الْعَلِيِّ الْعَظِيمِ",
-      ur = "اللہ پاک ہے اور تمام تعریفیں اللہ کے لیے ہیں، اور اللہ کے سوا کوئی معبود نہیں، اور اللہ سب سے بڑا ہے، اور گناہوں سے بچنے کی طاقت اور نیکی کرنے کی قوت صرف اللہ ہی کی طرف سے ہے جو بہت بلند اور عظمت والا ہے۔"
-    },
-    {
-      title = "4th Kalima (Tauheed)",
-      ar = "لَا إِلٰهَ إِلَّا اللهُ وَحْدَهُ لَا شَرِيكَ لَهُ لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ يُحْيِي وَيُمِيتُ وَهُوَ حَيٌّ لَّا يَمُوتُ أَبَدًا أَبَدًا ذُو الْجَلَالِ وَالْإِكْرَامِ بِيَدِهِ الْخَيْرُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ",
-      ur = "اللہ کے سوا کوئی معبود نہیں، وہ اکیلا ہے اس کا کوئی شریک نہیں، اسی کی بادشاہی ہے اور اسی کے لیے تمام تعریفیں ہیں، وہی زندہ کرتا ہے اور مارتا ہے، اور وہ ہمیشہ زندہ رہنے والا ہے جسے کبھی موت نہیں آئے گی، بڑی شان اور بزرگی والا ہے، اسی کے ہاتھ میں بھلائی ہے اور وہ ہر چیز پر قادر ہے۔"
-    },
-    {
-      title = "5th Kalima (Astaghfar)",
-      ar = "أَسْتَغْفِرُ اللهَ رَبِّي مِنْ كُلِّ ذَنْبٍ أَذْنَبْتُهُ عَمَدًا أَوْ خَطَأً سِرًّا أَوْ عَلَانِيَةً وَأَتُوبُ إِلَيْهِ مِنَ الذَّنْبِ الَّذِي أَعْلَمُ وَمِنَ الذَّنْبِ الَّذِي لَا أَعْلَمُ إِنَّكَ أَنْتَ عَلَّامُ الْغُيُوبِ وَسَتَّارُ الْعُيُوبِ وَغَفَّارُ الذُّنُوبِ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ الْعَلِيِّ الْعَظِيمِ",
-      ur = "میں اپنے پروردگار اللہ سے ہر اس گناہ کی معافی مانگتا ہوں جو میں نے جان بوجھ کر یا بھول چوک سے، چھپ کر یا کھلم کھلا کیا، اور میں اس کے حضور توبہ کرتا ہوں اس گناہ سے بھی جسے میں جانتا ہوں اور اس گناہ سے بھی جسے میں نہیں جانتا۔ بے شک تو غیبوں کا جاننے والا، عیبوں کا چھپانے والا اور گناہوں کا بخشنے والا ہے۔"
-    },
-    {
-      title = "6th Kalima (Radd-e-Kufr)",
-      ar = "اللّٰهُمَّ إِنِّي أَعُوذُ بِكَ مِنْ أَنْ أُشْرِكَ بِكَ شَيْئًا وَأَنَا أَعْلَمُ بِهِ وَأَسْتَغْفِرُكَ لِمَا لَا أَعْلَمُ بِهِ تُبْتُ عَنْهُ وَتَبَرَّأْتُ مِنَ الْكُفْرِ وَالشِّرْكِ وَالْكِذْبِ وَالْغِيبَةِ وَالْبِدْعَةِ وَالنَّمِيمَةِ وَالْفَوَاحِشِ وَالْبُهْتَانِ وَالْمَعَاصِي كُلِّهَا وَأَسْلَمْتُ وَأَقُولُ لَا إِلٰهَ إِلَّا اللهُ مُحَمَّدٌ رَّسُولُ اللهِ",
-      ur = "اے اللہ میں تیری پناہ مانگتا ہوں اس بات سے کہ میں جان بوجھ کر کسی چیز کو تیرا شریک ٹھہراؤں، اور تجھ سے بخشش مانگتا ہوں اس شرک سے جسے میں نہیں جانتا، میں نے اس سے توبہ کی اور بیزار ہوا کفر، شرک، جھوٹ، غیبت، بدعت، چغلی، بے حیائی، بہتان اور تمام گناہوں سے، اور میں اسلام لایا اور کہتا ہوں کہ اللہ کے سوا کوئی معبود نہیں، حضرت محمد صلی اللہ علیہ وسلم اللہ کے رسول ہیں۔"
-    },
-    {
-      title = "Wuzu & Essential Namaz Guide",
-      ar = "فرائضِ وضو (4): 1۔ پورا چہرہ دھونا 2۔ کہنیوں سمیت دونوں ہاتھ دھونا 3۔ چوتھائی سر کا مسح کرنا 4۔ ٹخنوں سمیت دونوں پاؤں دھونا۔",
-      ur = "نماز کے بنیادی ارکان: تکبیرِ تحریمہ (اللہ اکبر)، قیام (ثناء، سورۃ الفاتحہ اور کوئی سورت)، رکوع (سبحان ربی العظیم)، قومہ (سمع اللہ لمن حمدہ، ربنا لک الحمد)، دو سجدے (سبحان ربی الاعلیٰ)، اور قعدہ اخیرہ (التحیات، درودِ ابراہیمی، دعائے ماثورہ اور دونوں طرف سلام پھیرنا)۔"
-    }
+    {title = "1st Kalima (Tayyab)", ar = "لَا إِلٰهَ إِلَّا اللهُ مُحَمَّدٌ رَّسُولُ اللهِ", ur = "اللہ کے سوا کوئی معبود نہیں، حضرت محمد صلی اللہ علیہ وسلم اللہ کے رسول ہیں۔"},
+    {title = "2nd Kalima (Shahadat)", ar = "أَشْهَدُ أَنْ لَّا إِلٰهَ إِلَّا اللهُ وَحْدَهُ لَا شَرِيكَ لَهُ وَأَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ", ur = "میں گواہی دیتا ہوں کہ اللہ کے سوا کوئی معبود نہیں، وہ اکیلا ہے اس کا کوئی شریک نہیں، اور میں گواہی دیتا ہوں کہ حضرت محمد صلی اللہ علیہ وسلم اللہ کے بندے اور رسول ہیں۔"},
+    {title = "3rd Kalima (Tamjeed)", ar = "سُبْحَانَ اللهِ وَالْحَمْدُ لِلّٰهِ وَلَا إِلٰهَ إِلَّا اللهُ وَاللهُ أَكْبَرُ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ الْعَلِيِّ الْعَظِيمِ", ur = "اللہ پاک ہے اور تمام تعریفیں اللہ کے لیے ہیں، اور اللہ کے سوا کوئی معبود نہیں، اور اللہ سب سے بڑا ہے، اور گناہوں سے بچنے کی طاقت اور نیکی کرنے کی قوت صرف اللہ ہی کی طرف سے ہے جو بہت بلند اور عظمت والا ہے۔"},
+    {title = "4th Kalima (Tauheed)", ar = "لَا إِلٰهَ إِلَّا اللهُ وَحْدَهُ لَا شَرِيكَ لَهُ لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ يُحْيِي وَيُمِيتُ وَهُوَ حَيٌّ لَّا يَمُوتُ أَبَدًا أَبَدًا ذُو الْجَلَالِ وَالْإِكْرَامِ بِيَدِهِ الْخَيْرُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ", ur = "اللہ کے سوا کوئی معبود نہیں، وہ اکیلا ہے اس کا کوئی شریک نہیں، اسی کی بادشاہی ہے اور اسی کے لیے تمام تعریفیں ہیں، وہی زندہ کرتا ہے اور مارتا ہے، اور وہ ہمیشہ زندہ رہنے والا ہے جسے کبھی موت نہیں آئے گی، بڑی شان اور بزرگی والا ہے، اسی کے ہاتھ میں بھلائی ہے اور وہ ہر چیز پر قادر ہے۔"},
+    {title = "5th Kalima (Astaghfar)", ar = "أَسْتَغْفِرُ اللهَ رَبِّي مِنْ كُلِّ ذَنْبٍ أَذْنَبْتُهُ عَمَدًا أَوْ خَطَأً سِرًّا أَوْ عَلَانِيَةً وَأَتُوبُ إِلَيْهِ مِنَ الذَّنْبِ الَّذِي أَعْلَمُ وَمِنَ الذَّنْبِ الَّذِي لَا أَعْلَمُ إِنَّكَ أَنْتَ عَلَّامُ الْغُيُوبِ وَسَتَّارُ الْعُيُوبِ وَغَفَّارُ الذُّنُوبِ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ الْعَلِيِّ الْعَظِيمِ", ur = "میں اپنے پروردگار اللہ سے ہر اس گناہ کی معافی مانگتا ہوں جو میں نے جان بوجھ کر یا بھول چوک سے، چھپ کر یا کھلم کھلا کیا، اور میں اس کے حضور توبہ کرتا ہوں اس گناہ سے بھی جسے میں جانتا ہوں اور اس گناہ سے بھی جسے میں نہیں جانتا۔ بے شک تو غیبوں کا جاننے والا، عیبوں کا چھپانے والا اور گناہوں کا بخشنے والا ہے۔"},
+    {title = "6th Kalima (Radd-e-Kufr)", ar = "اللّٰهُمَّ إِنِّي أَعُوذُ بِكَ مِنْ أَنْ أُشْرِكَ بِكَ شَيْئًا وَأَنَا أَعْلَمُ بِهِ وَأَسْتَغْفِرُكَ لِمَا لَا أَعْلَمُ بِهِ تُبْتُ عَنْهُ وَتَبَرَّأْتُ مِنَ الْكُفْرِ وَالشِّرْكِ وَالْكِذْبِ وَالْغِيبَةِ وَالْبِدْعَةِ وَالنَّمِيمَةِ وَالْفَوَاحِشِ وَالْبُهْتَانِ وَالْمَعَاصِي كُلِّهَا وَأَسْلَمْتُ وَأَقُولُ لَا إِلٰهَ إِلَّا اللهُ مُحَمَّدٌ رَّسُولُ اللهِ", ur = "اے اللہ میں تیری پناہ مانگتا ہوں اس بات سے کہ میں جان بوجھ کر کسی چیز کو تیرا شریک ٹھہراؤں، اور تجھ سے بخشش مانگتا ہوں اس شرک سے جسے میں نہیں جانتا، میں نے اس سے توبہ کی اور بیزار ہوا کفر، شرک، جھوٹ، غیبت، بدعت، چغلی، بے حیائی، بہتان اور تمام گناہوں سے، اور میں اسلام لایا اور کہتا ہوں کہ اللہ کے سوا کوئی معبود نہیں، حضرت محمد صلی اللہ علیہ وسلم اللہ کے رسول ہیں۔"},
+    {title = "Wuzu & Essential Namaz Guide", ar = "فرائضِ وضو (4): 1۔ پورا چہرہ دھونا 2۔ کہنیوں سمیت دونوں ہاتھ دھونا 3۔ چوتھائی سر کا مسح کرنا 4۔ ٹخنوں سمیت دونوں پاؤں دھونا۔", ur = "نماز کے بنیادی ارکان: تکبیرِ تحریمہ (اللہ اکبر)، قیام (ثناء، سورۃ الفاتحہ اور کوئی سورت)، رکوع (سبحان ربی العظیم)، قومہ (سمع اللہ لمن حمدہ، ربنا لک الحمد)، دو سجدے (سبحان ربی الاعلیٰ)، اور قعدہ اخیرہ (التحیات، درودِ ابراہیمی، دعائے ماثورہ اور دونوں طرف سلام پھیرنا)۔"}
   }
 
   local function openSingleKalima(idx)
@@ -1779,7 +1957,7 @@ local function openKalimasAndNamaz()
     editor.putInt("kalima_resume_idx", idx).putString("kalima_resume_label", k.title).apply()
     showOverlayDialog(k.title, function(body, c)
       local card = createCardContainer(c)
-      local tvB = TextView(service)
+      local tvB = TextView(ctx)
       tvB.setText(k.ar .. "\n\n" .. k.ur)
       tvB.setTextColor(c.text)
       tvB.setTextSize(savedFontSize + 1)
@@ -1825,14 +2003,14 @@ local function openKalimasAndNamaz()
 
     for idx, k in ipairs(kalimas) do
       local card = createCardContainer(c)
-      local tvT = TextView(service)
+      local tvT = TextView(ctx)
       tvT.setText(k.title)
       tvT.setTextColor(c.accent)
       tvT.setTextSize(17)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvB = TextView(service)
+      local tvB = TextView(ctx)
       tvB.setText("\n" .. k.ar .. "\n\n" .. k.ur)
       tvB.setTextColor(c.text)
       tvB.setTextSize(savedFontSize)
@@ -1875,7 +2053,6 @@ local function openKalimasAndNamaz()
   end)
 end
 
--- Masnoon Duain (with Resume, Dual TTS & WhatsApp Share)
 local function openMasnoonDuain()
   local duas = {
     {title = "Subah Uthne Ki Dua", ar = "اَلْحَمْدُ لِلّٰهِ الَّذِيْ أَحْيَانَا بَعْدَ مَا أَمَاتَنَا وَإِلَيْهِ النُّشُوْرُ", ur = "تمام تعریفیں اللہ کے لیے ہیں جس نے ہمیں موت (نیند) کے بعد زندہ کیا اور اسی کی طرف لوٹ کر جانا ہے۔"},
@@ -1896,7 +2073,7 @@ local function openMasnoonDuain()
     editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply()
     showOverlayDialog(d.title, function(body, c)
       local card = createCardContainer(c)
-      local tvB = TextView(service)
+      local tvB = TextView(ctx)
       tvB.setText(d.ar .. "\n\n" .. d.ur)
       tvB.setTextColor(c.text)
       tvB.setTextSize(savedFontSize + 1)
@@ -1942,14 +2119,14 @@ local function openMasnoonDuain()
 
     for idx, d in ipairs(duas) do
       local card = createCardContainer(c)
-      local tvT = TextView(service)
+      local tvT = TextView(ctx)
       tvT.setText(d.title)
       tvT.setTextColor(c.accent)
       tvT.setTextSize(17)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvB = TextView(service)
+      local tvB = TextView(ctx)
       tvB.setText("\n" .. d.ar .. "\n\n" .. d.ur)
       tvB.setTextColor(c.text)
       tvB.setTextSize(savedFontSize)
@@ -1992,7 +2169,6 @@ local function openMasnoonDuain()
   end)
 end
 
--- Complete 99 Asma-ul-Husna (with Dual TTS & WhatsApp Share)
 local function openAsmaUlHusna()
   local names = {
     {ar = "الرَّحْمٰنُ", ur = "1. نہایت مہربان"}, {ar = "الرَّحِيْمُ", ur = "2. بے حد رحم والا"}, {ar = "الْمَلِكُ", ur = "3. حقیقی بادشاہ"},
@@ -2032,7 +2208,7 @@ local function openAsmaUlHusna()
   showOverlayDialog("99 Asma-ul-Husna", function(body, c)
     for _, item in ipairs(names) do
       local card = createCardContainer(c)
-      local tv = TextView(service)
+      local tv = TextView(ctx)
       tv.setText(item.ar .. "\n" .. item.ur)
       tv.setTextColor(c.text)
       tv.setTextSize(savedFontSize)
@@ -2056,7 +2232,6 @@ local function openAsmaUlHusna()
   end)
 end
 
--- Islamic Months & Important Dates (Offline Swipe Cards)
 local function openIslamicCalendarGuide()
   local months = {
     {title = "1. Muharram (مُحَرَّم)", desc = "Islami saal ka pehla aur hurmat wala mahina. 10 Muharram ko Youm-e-Ashura hota hai jis din roza rakhne ki bari fazilat hai."},
@@ -2076,14 +2251,14 @@ local function openIslamicCalendarGuide()
   showOverlayDialog("Islamic Months & Dates", function(body, c)
     for _, m in ipairs(months) do
       local card = createCardContainer(c)
-      local tvT = TextView(service)
+      local tvT = TextView(ctx)
       tvT.setText(m.title)
       tvT.setTextColor(c.accent)
       tvT.setTextSize(17)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvD = TextView(service)
+      local tvD = TextView(ctx)
       tvD.setText("\n" .. m.desc)
       tvD.setTextColor(c.text)
       tvD.setTextSize(savedFontSize)
@@ -2100,7 +2275,6 @@ local function openIslamicCalendarGuide()
   end)
 end
 
--- Helper: Time Math & Exact Qibla Calculation
 local function shiftTimeMinutes(hhmmStr, deltaMinutes)
   local clean = tostring(hhmmStr):match("(%d+:%d+)")
   if not clean then return tostring(hhmmStr) end
@@ -2129,29 +2303,32 @@ local function computeQiblaDirection(latDeg, lonDeg)
   return string.format("%.1f° (%s)", brng, dirs[idx] or "West")
 end
 
--- Live Prayer Times (Swipe-by-Swipe Cards + Ishraq + Zawal + Qibla)
+-- Live Prayer Times with Automatic Fresh Location & City/Coord Refresh
 local function openPrayerTimes()
   showOverlayDialog("Live Prayer Times", function(body, c)
-    local etCity = EditText(service)
+    local etCity = EditText(ctx)
     etCity.setText(savedCity)
-    etCity.setHint("City (e.g. Rajanpur, Faisalabad, Lahore)")
+    etCity.setHint("City (e.g. Rajanpur, Jampur, Faisalabad, Lahore)")
     body.addView(etCity)
 
-    local etCountry = EditText(service)
+    local etCountry = EditText(ctx)
     etCountry.setText(savedCountry)
     etCountry.setHint("Country (e.g. Pakistan)")
     body.addView(etCountry)
 
-    local btnFetch = createStyledButton("Get Prayer Times", c.accent, c.btnText)
+    local btnAutoRefresh = createStyledButton("Refresh Live Location & Timings", c.accent, c.btnText)
+    body.addView(btnAutoRefresh)
+
+    local btnFetch = createStyledButton("Get Timings for Entered City", c.card, c.text)
     body.addView(btnFetch)
 
-    local cardsContainer = LinearLayout(service)
+    local cardsContainer = LinearLayout(ctx)
     cardsContainer.setOrientation(LinearLayout.VERTICAL)
     body.addView(cardsContainer)
 
     local function addSwipeCard(label, value)
       local card = createCardContainer(c)
-      local tv = TextView(service)
+      local tv = TextView(ctx)
       tv.setText(label .. ": " .. value)
       tv.setTextColor(c.text)
       tv.setTextSize(savedFontSize)
@@ -2159,59 +2336,110 @@ local function openPrayerTimes()
       cardsContainer.addView(card)
     end
 
-    local function fetchTimes(city, country)
+    local function renderTimingsData(json, cityLabel, countryLabel, fallbackLat, fallbackLon)
+      cardsContainer.removeAllViews()
+      if json and json.has("data") then
+        local data = json.getJSONObject("data")
+        local t = data.getJSONObject("timings")
+        local hijri = data.getJSONObject("date").getJSONObject("hijri")
+        local meta = data.getJSONObject("meta")
+
+        local lat = meta.optDouble("latitude", fallbackLat or 29.1044)
+        local lon = meta.optDouble("longitude", fallbackLon or 70.3301)
+        local qiblaStr = computeQiblaDirection(lat, lon)
+
+        local sunriseRaw = t.optString("Sunrise", "--:--")
+        local dhuhrRaw = t.optString("Dhuhr", "--:--")
+        local ishraqTime = shiftTimeMinutes(sunriseRaw, 15)
+        local zawalStart = shiftTimeMinutes(dhuhrRaw, -15)
+        local zawalEnd = shiftTimeMinutes(dhuhrRaw, 0)
+        local asrLabel = (savedAsrSchool == 1) and "Asr (Hanafi)" or "Asr (Shafi)"
+
+        addSwipeCard("Location", cityLabel .. ", " .. countryLabel)
+        addSwipeCard("Hijri Date", hijri.optString("day", "") .. " " .. hijri.getJSONObject("month").optString("en", "") .. " " .. hijri.optString("year", "") .. " AH")
+        addSwipeCard("Imsak (Sehri)", t.optString("Imsak", "--:--"))
+        addSwipeCard("Fajr", t.optString("Fajr", "--:--"))
+        addSwipeCard("Sunrise", sunriseRaw)
+        addSwipeCard("Ishraq", ishraqTime)
+        addSwipeCard("Zawal Time (Makrooh)", zawalStart .. " to " .. zawalEnd)
+        addSwipeCard("Dhuhr", dhuhrRaw)
+        addSwipeCard(asrLabel, t.optString("Asr", "--:--"))
+        addSwipeCard("Sunset", t.optString("Sunset", "--:--"))
+        addSwipeCard("Maghrib (Iftar)", t.optString("Maghrib", "--:--"))
+        addSwipeCard("Isha", t.optString("Isha", "--:--"))
+        addSwipeCard("Qibla Direction", qiblaStr)
+      else
+        addSwipeCard("Notice", "City not found. Please check spelling.")
+      end
+    end
+
+    local function fetchByCoords(lat, lon, cityLabel, countryLabel)
+      cardsContainer.removeAllViews()
+      addSwipeCard("Status", "Fetching timings for " .. cityLabel .. "...")
+      local url = "https://api.aladhan.com/v1/timings?latitude=" .. tostring(lat) .. "&longitude=" .. tostring(lon) .. "&method=1&school=" .. tostring(savedAsrSchool)
+      httpGet(url, function(res, err)
+        if not res then
+          cardsContainer.removeAllViews()
+          addSwipeCard("Network Error", tostring(err))
+          return
+        end
+        local ok, json = pcall(function() return JSONObject(res) end)
+        if ok then
+          renderTimingsData(json, cityLabel, countryLabel, lat, lon)
+        else
+          cardsContainer.removeAllViews()
+          addSwipeCard("Notice", "Failed to parse prayer timings.")
+        end
+      end)
+    end
+
+    local function fetchByCity(city, country)
       cardsContainer.removeAllViews()
       addSwipeCard("Status", "Fetching timings for " .. city .. "...")
 
       local url = "https://api.aladhan.com/v1/timingsByCity?city=" .. URLEncoder.encode(city, "UTF-8") .. "&country=" .. URLEncoder.encode(country, "UTF-8") .. "&method=1&school=" .. tostring(savedAsrSchool)
       httpGet(url, function(res, err)
-        cardsContainer.removeAllViews()
         if not res then
+          cardsContainer.removeAllViews()
           addSwipeCard("Network Error", tostring(err))
           local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", c.accent, c.btnText)
           btnRetry.setOnClickListener(View.OnClickListener{
-            onClick = function() fetchTimes(city, country) end
+            onClick = function() fetchByCity(city, country) end
           })
           cardsContainer.addView(btnRetry)
           return
         end
 
         local ok, json = pcall(function() return JSONObject(res) end)
-        if ok and json and json.has("data") then
-          local data = json.getJSONObject("data")
-          local t = data.getJSONObject("timings")
-          local hijri = data.getJSONObject("date").getJSONObject("hijri")
-          local meta = data.getJSONObject("meta")
-
-          local lat = meta.optDouble("latitude", 29.1044)
-          local lon = meta.optDouble("longitude", 70.3301)
-          local qiblaStr = computeQiblaDirection(lat, lon)
-
-          local sunriseRaw = t.getString("Sunrise")
-          local dhuhrRaw = t.getString("Dhuhr")
-          local ishraqTime = shiftTimeMinutes(sunriseRaw, 15)
-          local zawalStart = shiftTimeMinutes(dhuhrRaw, -15)
-          local zawalEnd = shiftTimeMinutes(dhuhrRaw, 0)
-          local asrLabel = (savedAsrSchool == 1) and "Asr (Hanafi)" or "Asr (Shafi)"
-
-          addSwipeCard("Location", city .. ", " .. country)
-          addSwipeCard("Hijri Date", hijri.getString("day") .. " " .. hijri.getJSONObject("month").getString("en") .. " " .. hijri.getString("year") .. " AH")
-          addSwipeCard("Imsak (Sehri)", t.getString("Imsak"))
-          addSwipeCard("Fajr", t.getString("Fajr"))
-          addSwipeCard("Sunrise", sunriseRaw)
-          addSwipeCard("Ishraq", ishraqTime)
-          addSwipeCard("Zawal Time (Makrooh)", zawalStart .. " to " .. zawalEnd)
-          addSwipeCard("Dhuhr", dhuhrRaw)
-          addSwipeCard(asrLabel, t.getString("Asr"))
-          addSwipeCard("Sunset", t.getString("Sunset"))
-          addSwipeCard("Maghrib (Iftar)", t.getString("Maghrib"))
-          addSwipeCard("Isha", t.getString("Isha"))
-          addSwipeCard("Qibla Direction", qiblaStr)
+        if ok then
+          renderTimingsData(json, city, country, savedLat, savedLon)
         else
+          cardsContainer.removeAllViews()
           addSwipeCard("Notice", "City not found. Please check spelling.")
         end
       end)
     end
+
+    local function runAutoLocationFlow(forceFresh)
+      cardsContainer.removeAllViews()
+      addSwipeCard("Location", "Detecting current GPS / Network location...")
+      refreshCurrentLocation(forceFresh, function(okLoc, cName, coName, lat, lon, note)
+        etCity.setText(cName or savedCity)
+        etCountry.setText(coName or savedCountry)
+        if note and not okLoc then
+          showToast(note)
+        end
+        if lat and lon then
+          fetchByCoords(lat, lon, cName or savedCity, coName or savedCountry)
+        else
+          fetchByCity(cName or savedCity, coName or savedCountry)
+        end
+      end)
+    end
+
+    btnAutoRefresh.setOnClickListener(View.OnClickListener{
+      onClick = function() runAutoLocationFlow(true) end
+    })
 
     btnFetch.setOnClickListener(View.OnClickListener{
       onClick = function()
@@ -2220,39 +2448,42 @@ local function openPrayerTimes()
         if savedCity == "" then savedCity = "Rajanpur" end
         if savedCountry == "" then savedCountry = "Pakistan" end
         editor.putString("city", savedCity).putString("country", savedCountry).apply()
-        fetchTimes(savedCity, savedCountry)
+        fetchByCity(savedCity, savedCountry)
       end
     })
 
-    fetchTimes(savedCity, savedCountry)
+    if savedAutoLocation then
+      runAutoLocationFlow(false)
+    else
+      fetchByCity(savedCity, savedCountry)
+    end
   end)
 end
 
--- Zakat Calculator (2.5%)
 local function openZakatCalculator()
   showOverlayDialog("Zakat Calculator (2.5%)", function(body, c)
-    local infoTv = TextView(service)
+    local infoTv = TextView(ctx)
     infoTv.setText("Enter your total eligible savings, gold/silver value, and business assets (after deducting immediate debts):")
     infoTv.setTextColor(c.subtext)
     infoTv.setTextSize(15)
     body.addView(infoTv)
 
-    local etCash = EditText(service)
+    local etCash = EditText(ctx)
     etCash.setHint("Cash & Bank Balance")
     etCash.setInputType(8194)
     body.addView(etCash)
 
-    local etGold = EditText(service)
+    local etGold = EditText(ctx)
     etGold.setHint("Gold & Silver Value")
     etGold.setInputType(8194)
     body.addView(etGold)
 
-    local etBusiness = EditText(service)
+    local etBusiness = EditText(ctx)
     etBusiness.setHint("Business Goods / Investments")
     etBusiness.setInputType(8194)
     body.addView(etBusiness)
 
-    local etDebt = EditText(service)
+    local etDebt = EditText(ctx)
     etDebt.setHint("Debts / Liabilities to Deduct")
     etDebt.setInputType(8194)
     body.addView(etDebt)
@@ -2261,7 +2492,7 @@ local function openZakatCalculator()
     body.addView(btnCalc)
 
     local resCard = createCardContainer(c)
-    local tvResult = TextView(service)
+    local tvResult = TextView(ctx)
     tvResult.setText("Total Net Wealth: 0\nPayable Zakat (2.5%): 0")
     tvResult.setTextColor(c.text)
     tvResult.setTextSize(savedFontSize)
@@ -2283,7 +2514,6 @@ local function openZakatCalculator()
   end)
 end
 
--- Digital Tasbeeh Counter (Clean, No Volume Button)
 local function openDigitalTasbeeh()
   local function getZikrList()
     local raw = prefs.getString("tasbeeh_list_json", "")
@@ -2291,7 +2521,7 @@ local function openDigitalTasbeeh()
     if ok and arr and arr.length() > 0 then
       local list = {}
       for i = 0, arr.length() - 1 do
-        table.insert(list, arr.getString(i))
+        table.insert(list, arr.optString(i, "Zikr"))
       end
       return list
     end
@@ -2329,14 +2559,13 @@ local function openDigitalTasbeeh()
       editor.putInt("zikr_tgt_" .. name, val).apply()
     end
 
-    -- Stats Card
     local statsCard = createCardContainer(c)
-    local tvStats = TextView(service)
+    local tvStats = TextView(ctx)
     tvStats.setTextColor(c.subtext)
     tvStats.setTextSize(14)
     statsCard.addView(tvStats)
 
-    local tvDisplay = TextView(service)
+    local tvDisplay = TextView(ctx)
     tvDisplay.setTextSize(23)
     tvDisplay.setTypeface(nil, Typeface.BOLD)
     tvDisplay.setTextColor(c.accent)
@@ -2369,13 +2598,9 @@ local function openDigitalTasbeeh()
 
       local reached = (tgt > 0 and cnt == tgt)
       pcall(function()
-        local vib = service.getSystemService(Context.VIBRATOR_SERVICE)
+        local vib = ctx.getSystemService(Context.VIBRATOR_SERVICE)
         if vib then
-          if reached then
-            vib.vibrate(280)
-          else
-            vib.vibrate(25)
-          end
+          if reached then vib.vibrate(280) else vib.vibrate(25) end
         end
       end)
       if soundEnabled then
@@ -2390,7 +2615,6 @@ local function openDigitalTasbeeh()
       end
     end
 
-    -- Main Tap Button
     local btnCount = createStyledButton("Tap to Count (+1)", c.accent, c.btnText)
     btnCount.setPadding(30, 56, 30, 56)
     btnCount.setOnClickListener(View.OnClickListener{
@@ -2398,7 +2622,6 @@ local function openDigitalTasbeeh()
     })
     body.addView(btnCount)
 
-    -- Undo (-1) Button
     local btnUndo = createStyledButton("Undo / Minus (-1)", c.card, c.text)
     btnUndo.setOnClickListener(View.OnClickListener{
       onClick = function()
@@ -2418,16 +2641,17 @@ local function openDigitalTasbeeh()
     })
     body.addView(btnUndo)
 
-    -- Select Zikr Spinner
-    local lblZikr = TextView(service)
+    local lblZikr = TextView(ctx)
     lblZikr.setText("\nSelect Zikr / Wazifa:")
     lblZikr.setTextColor(c.text)
     body.addView(lblZikr)
 
-    local spZikr = Spinner(service)
+    local spZikr = Spinner(ctx)
+    local zikrInitDone = false
     local function reloadSpinner()
+      zikrInitDone = false
       zikrList = getZikrList()
-      spZikr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, zikrList))
+      spZikr.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, zikrList))
       for i, name in ipairs(zikrList) do
         if name == activeZikr then
           spZikr.setSelection(i - 1)
@@ -2439,7 +2663,11 @@ local function openDigitalTasbeeh()
 
     spZikr.setOnItemSelectedListener(AdapterView.OnItemSelectedListener{
       onItemSelected = function(parent, view, pos)
-        activeZikr = zikrList[pos + 1]
+        if not zikrInitDone then
+          zikrInitDone = true
+          return
+        end
+        activeZikr = zikrList[pos + 1] or zikrList[1]
         editor.putString("tasbeeh_active_zikr", activeZikr).apply()
         refreshUI()
       end,
@@ -2447,11 +2675,10 @@ local function openDigitalTasbeeh()
     })
     body.addView(spZikr)
 
-    -- Add Custom Zikr Button
     local btnAddZikr = createStyledButton("Add Custom Zikr", c.card, c.text)
     btnAddZikr.setOnClickListener(View.OnClickListener{
       onClick = function()
-        local input = EditText(service)
+        local input = EditText(ctx)
         input.setHint("Enter Zikr (e.g. Ya Hayyu Ya Qayyum)")
         local aDlg = newJieshuoDialog("Add Custom Zikr")
         aDlg.setView(input)
@@ -2477,11 +2704,10 @@ local function openDigitalTasbeeh()
     })
     body.addView(btnAddZikr)
 
-    -- Set Custom Target Button
     local btnCustomTarget = createStyledButton("Set Target (33 / 100 / Custom)", c.card, c.text)
     btnCustomTarget.setOnClickListener(View.OnClickListener{
       onClick = function()
-        local input = EditText(service)
+        local input = EditText(ctx)
         input.setHint("Enter target number (0 for Unlimited)")
         input.setInputType(2)
         local tDlg = newJieshuoDialog("Set Zikr Target")
@@ -2504,7 +2730,6 @@ local function openDigitalTasbeeh()
     })
     body.addView(btnCustomTarget)
 
-    -- Tap Sound Toggle
     local btnSoundToggle = createStyledButton("Tap Click Sound: " .. (soundEnabled and "ON" or "OFF"), c.card, c.text)
     btnSoundToggle.setOnClickListener(View.OnClickListener{
       onClick = function()
@@ -2515,7 +2740,6 @@ local function openDigitalTasbeeh()
     })
     body.addView(btnSoundToggle)
 
-    -- Reset Current Zikr Button
     local btnReset = createStyledButton("Reset Current Zikr Count", c.card, c.text)
     btnReset.setOnClickListener(View.OnClickListener{
       onClick = function()
@@ -2530,12 +2754,11 @@ local function openDigitalTasbeeh()
   end)
 end
 
--- My Bookmarks Section (with Single Item Remove & WhatsApp Share)
 local function openBookmarksMenu()
   showOverlayDialog("My Bookmarks", function(body, c, dlg)
     local arr = getBookmarks()
     if arr.length() == 0 then
-      local tvEmpty = TextView(service)
+      local tvEmpty = TextView(ctx)
       tvEmpty.setText("No bookmarks saved yet. Use the Bookmark button while reading Quran, Hadith, or Duas.")
       tvEmpty.setTextColor(c.subtext)
       tvEmpty.setTextSize(16)
@@ -2546,14 +2769,14 @@ local function openBookmarksMenu()
     for i = arr.length() - 1, 0, -1 do
       local obj = arr.getJSONObject(i)
       local card = createCardContainer(c)
-      local tvT = TextView(service)
+      local tvT = TextView(ctx)
       tvT.setText("[" .. obj.optString("category", "Saved") .. "] " .. obj.optString("title", ""))
       tvT.setTextColor(c.accent)
       tvT.setTextSize(16)
       tvT.setTypeface(nil, Typeface.BOLD)
       card.addView(tvT)
 
-      local tvC = TextView(service)
+      local tvC = TextView(ctx)
       tvC.setText("\n" .. obj.optString("content", ""))
       tvC.setTextColor(c.text)
       tvC.setTextSize(savedFontSize)
@@ -2598,38 +2821,57 @@ local function openBookmarksMenu()
   end)
 end
 
--- Settings Section
 local function openSettings()
   showOverlayDialog("Settings", function(body, c)
-    local lblTr = TextView(service)
-    lblTr.setText("Select Urdu Translator:")
+    local lblAutoLoc = TextView(ctx)
+    lblAutoLoc.setText("Automatic GPS / Location Refresh:")
+    lblAutoLoc.setTextColor(c.text)
+    body.addView(lblAutoLoc)
+
+    local btnAutoLocToggle = createStyledButton("Auto Location Refresh: " .. (savedAutoLocation and "ON" or "OFF"), c.card, c.text)
+    btnAutoLocToggle.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        savedAutoLocation = not savedAutoLocation
+        editor.putBoolean("auto_location", savedAutoLocation).apply()
+        btnAutoLocToggle.setText("Auto Location Refresh: " .. (savedAutoLocation and "ON" or "OFF"))
+        if savedAutoLocation then
+          refreshCurrentLocation(true, nil)
+        else
+          stopLocationUpdates()
+        end
+      end
+    })
+    body.addView(btnAutoLocToggle)
+
+    local lblTr = TextView(ctx)
+    lblTr.setText("\nSelect Urdu Translator:")
     lblTr.setTextColor(c.text)
     body.addView(lblTr)
 
     local trIds = {"ur.jalandhry", "ur.maududi", "ur.ahmedali", "ur.qadri", "ur.junagarhi"}
     local trNames = {"Fateh Muhammad Jalandhry", "Abul A'la Maududi", "Ahmed Ali", "Tahir ul Qadri", "Muhammad Junagarhi"}
-    local spTr = Spinner(service)
-    spTr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, trNames))
+    local spTr = Spinner(ctx)
+    spTr.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, trNames))
     for i, id in ipairs(trIds) do
       if id == savedTranslator then spTr.setSelection(i - 1) end
     end
     body.addView(spTr)
 
-    local lblUrVoice = TextView(service)
+    local lblUrVoice = TextView(ctx)
     lblUrVoice.setText("\nUrdu Translation Audio Voice:")
     lblUrVoice.setTextColor(c.text)
     body.addView(lblUrVoice)
 
     local voiceIds = {"mp3", "tts"}
     local voiceNames = {"Human Voice (Jalandhry MP3 / TTS for others)", "Selected Translator Voice (Urdu TTS)"}
-    local spUrVoice = Spinner(service)
-    spUrVoice.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, voiceNames))
+    local spUrVoice = Spinner(ctx)
+    spUrVoice.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, voiceNames))
     for i, id in ipairs(voiceIds) do
       if id == savedUrduAudioMode then spUrVoice.setSelection(i - 1) end
     end
     body.addView(spUrVoice)
 
-    local lblTaf = TextView(service)
+    local lblTaf = TextView(ctx)
     lblTaf.setText("\nSelect Urdu Tafseer:")
     lblTaf.setTextColor(c.text)
     body.addView(lblTaf)
@@ -2640,14 +2882,14 @@ local function openSettings()
       "Bayan-ul-Quran (Dr. Israr Ahmad)",
       "Tazkirul Quran (Maulana Wahiduddin Khan)"
     }
-    local spTaf = Spinner(service)
-    spTaf.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, tafNames))
+    local spTaf = Spinner(ctx)
+    spTaf.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, tafNames))
     for i, id in ipairs(tafIds) do
       if id == savedTafseer then spTaf.setSelection(i - 1) end
     end
     body.addView(spTaf)
 
-    local lblMode = TextView(service)
+    local lblMode = TextView(ctx)
     lblMode.setText("\nQuran Playback and Tafseer Mode:")
     lblMode.setTextColor(c.text)
     body.addView(lblMode)
@@ -2658,61 +2900,61 @@ local function openSettings()
       "Arabic Tilawat + Urdu Translation",
       "Arabic Tilawat + Urdu Translation + Tafseer"
     }
-    local spMode = Spinner(service)
-    spMode.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, modeNames))
+    local spMode = Spinner(ctx)
+    spMode.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, modeNames))
     for i, id in ipairs(modeIds) do
       if id == savedPlaybackMode then spMode.setSelection(i - 1) end
     end
     body.addView(spMode)
 
-    local lblAsr = TextView(service)
+    local lblAsr = TextView(ctx)
     lblAsr.setText("\nAsr Prayer Calculation Method:")
     lblAsr.setTextColor(c.text)
     body.addView(lblAsr)
 
     local asrSchools = {1, 0}
     local asrNames = {"Hanafi (Standard Pakistan / India)", "Shafi / Maliki / Hanbali"}
-    local spAsr = Spinner(service)
-    spAsr.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, asrNames))
+    local spAsr = Spinner(ctx)
+    spAsr.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, asrNames))
     if savedAsrSchool == 0 then spAsr.setSelection(1) else spAsr.setSelection(0) end
     body.addView(spAsr)
 
-    local lblFont = TextView(service)
+    local lblFont = TextView(ctx)
     lblFont.setText("\nText Font Size:")
     lblFont.setTextColor(c.text)
     body.addView(lblFont)
 
     local fontSizes = {16, 19, 22, 26}
     local fontLabels = {"Small (16)", "Medium (19)", "Large (22)", "Extra Large (26)"}
-    local spFont = Spinner(service)
-    spFont.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, fontLabels))
+    local spFont = Spinner(ctx)
+    spFont.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, fontLabels))
     for i, sz in ipairs(fontSizes) do
       if sz == savedFontSize then spFont.setSelection(i - 1) end
     end
     body.addView(spFont)
 
-    local lblTheme = TextView(service)
+    local lblTheme = TextView(ctx)
     lblTheme.setText("\nApp Theme:")
     lblTheme.setTextColor(c.text)
     body.addView(lblTheme)
 
     local themeIds = {"dark", "light"}
     local themeNames = {"Dark Mode", "Light Mode"}
-    local spTheme = Spinner(service)
-    spTheme.setAdapter(ArrayAdapter(service, android.R.layout.simple_spinner_dropdown_item, themeNames))
+    local spTheme = Spinner(ctx)
+    spTheme.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, themeNames))
     if savedTheme == "light" then spTheme.setSelection(1) else spTheme.setSelection(0) end
     body.addView(spTheme)
 
     local btnSave = createStyledButton("Save Settings", c.accent, c.btnText)
     btnSave.setOnClickListener(View.OnClickListener{
       onClick = function()
-        savedTranslator = trIds[spTr.getSelectedItemPosition() + 1]
-        savedUrduAudioMode = voiceIds[spUrVoice.getSelectedItemPosition() + 1]
-        savedTafseer = tafIds[spTaf.getSelectedItemPosition() + 1]
-        savedPlaybackMode = modeIds[spMode.getSelectedItemPosition() + 1]
-        savedAsrSchool = asrSchools[spAsr.getSelectedItemPosition() + 1]
-        savedFontSize = fontSizes[spFont.getSelectedItemPosition() + 1]
-        savedTheme = themeIds[spTheme.getSelectedItemPosition() + 1]
+        savedTranslator = trIds[spTr.getSelectedItemPosition() + 1] or "ur.jalandhry"
+        savedUrduAudioMode = voiceIds[spUrVoice.getSelectedItemPosition() + 1] or "mp3"
+        savedTafseer = tafIds[spTaf.getSelectedItemPosition() + 1] or "ur-tafsir-ibn-kathir"
+        savedPlaybackMode = modeIds[spMode.getSelectedItemPosition() + 1] or "ar_ur"
+        savedAsrSchool = asrSchools[spAsr.getSelectedItemPosition() + 1] or 1
+        savedFontSize = fontSizes[spFont.getSelectedItemPosition() + 1] or 19
+        savedTheme = themeIds[spTheme.getSelectedItemPosition() + 1] or "dark"
 
         editor.putString("translator", savedTranslator)
           .putString("urdu_audio_mode", savedUrduAudioMode)
@@ -2728,7 +2970,7 @@ local function openSettings()
     body.addView(btnSave)
 
     local devCard = createCardContainer(c)
-    local devTv = TextView(service)
+    local devTv = TextView(ctx)
     devTv.setText("Developer Info and Community\n\nDeveloped by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION .. "\nTelegram: Farhan Tech Lab")
     devTv.setTextColor(c.text)
     devTv.setTextSize(15)
@@ -2758,17 +3000,16 @@ local function openSettings()
   end)
 end
 
--- Main Home Screen
 local function showMainMenu()
   local c = getColors()
   local dlg = newJieshuoDialog(APP_NAME)
 
-  local root = LinearLayout(service)
+  local root = LinearLayout(ctx)
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
   root.setPadding(28, 28, 28, 28)
 
-  local tvNotice = TextView(service)
+  local tvNotice = TextView(ctx)
   tvNotice.setText("Join Telegram channel Farhan Tech Lab for latest plugin updates")
   tvNotice.setTextColor(c.accent)
   tvNotice.setTextSize(14)
@@ -2778,11 +3019,11 @@ local function showMainMenu()
   })
   root.addView(tvNotice)
 
-  local scroll = ScrollView(service)
+  local scroll = ScrollView(ctx)
   local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
   scroll.setLayoutParams(slp)
 
-  local menuList = LinearLayout(service)
+  local menuList = LinearLayout(ctx)
   menuList.setOrientation(LinearLayout.VERTICAL)
 
   local items = {
@@ -2817,6 +3058,7 @@ local function showMainMenu()
   btnExit.setOnClickListener(View.OnClickListener{
     onClick = function()
       stopAllAudio()
+      stopLocationUpdates()
       dlg.dismiss()
     end
   })
@@ -2827,6 +3069,10 @@ local function showMainMenu()
 
   dlg.setView(root)
   dlg.show()
+
+  if savedAutoLocation then
+    refreshCurrentLocation(false, nil)
+  end
 
   if not updateCheckedOnBoot then
     updateCheckedOnBoot = true

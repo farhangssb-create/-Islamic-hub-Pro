@@ -186,22 +186,33 @@ local function httpGet(urlStr, callback)
       local ok, err = pcall(function()
         local url = URL(tostring(urlStr))
         conn = url.openConnection()
-        conn.setConnectTimeout(12000)
-        conn.setReadTimeout(15000)
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 IslamicHubPro/" .. CURRENT_VERSION)
+        conn.setConnectTimeout(15000)
+        conn.setReadTimeout(20000)
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) IslamicHubPro/" .. CURRENT_VERSION)
         local code = conn.getResponseCode()
-        if code == 200 then
-          local reader = BufferedReader(InputStreamReader(conn.getInputStream(), "UTF-8"))
-          local sb = StringBuilder()
+        local stream = nil
+        if code >= 200 and code < 300 then
+          stream = conn.getInputStream()
+        else
+          stream = conn.getErrorStream()
+          errMsg = "HTTP Error: " .. tostring(code)
+        end
+        if stream ~= nil then
+          local reader = BufferedReader(InputStreamReader(stream, "UTF-8"))
+          local lines = {}
           local line = reader.readLine()
           while line ~= nil do
-            sb.append(line).append("\n")
+            table.insert(lines, tostring(line))
             line = reader.readLine()
           end
           pcall(function() reader.close() end)
-          result = sb.toString()
-        else
-          errMsg = "HTTP Error: " .. tostring(code)
+          local joined = table.concat(lines, "\n")
+          if code >= 200 and code < 300 then
+            result = joined
+            errMsg = nil
+          elseif joined ~= "" and errMsg == nil then
+            errMsg = joined
+          end
         end
       end)
       pcall(function()
@@ -217,6 +228,18 @@ local function httpGet(urlStr, callback)
       })
     end
   }).start()
+end
+
+local function urlEncodeParam(val)
+  local s = tostring(val or ""):match("^%s*(.-)%s*$")
+  local encoded = nil
+  pcall(function()
+    encoded = tostring(URLEncoder.encode(s, "UTF-8"))
+  end)
+  if encoded and encoded ~= "" then
+    return encoded
+  end
+  return s:gsub(" ", "%%20")
 end
 
 -- Distance in kilometers (Haversine) to detect city/location movement
@@ -269,7 +292,6 @@ local function resolveCityFromCoords(lat, lon, onResolved)
     return
   end
 
-  -- Fallback to Aladhan city info by coordinates
   local url = "https://api.aladhan.com/v1/timings?latitude=" .. tostring(lat) .. "&longitude=" .. tostring(lon) .. "&method=1&school=" .. tostring(savedAsrSchool)
   httpGet(url, function(res)
     local cityOut = savedCity
@@ -357,18 +379,48 @@ local function refreshCurrentLocation(forceRefresh, onComplete)
   end
 
   local handledFix = false
+  local function extractLocation(arg)
+    if arg == nil then return nil end
+    local locObj = nil
+    pcall(function()
+      if type(arg) == "userdata" and tostring(arg):find("ArrayList", 1, true) then
+        local sz = arg.size()
+        if sz and sz > 0 then
+          locObj = arg.get(sz - 1)
+        end
+      else
+        locObj = arg
+      end
+    end)
+    if locObj ~= nil then
+      local okCoords = pcall(function()
+        local _ = locObj.getLatitude()
+        local _ = locObj.getLongitude()
+      end)
+      if okCoords then return locObj end
+    end
+    return nil
+  end
+
   local listener = LocationListener{
-    onLocationChanged = function(loc)
-      if loc and not handledFix then
+    onLocationChanged = function(arg)
+      if handledFix then return end
+      local loc = extractLocation(arg)
+      if loc then
         handledFix = true
-        local lat = loc.getLatitude()
-        local lon = loc.getLongitude()
+        local lat, lon = nil, nil
+        local okRead = pcall(function()
+          lat = loc.getLatitude()
+          lon = loc.getLongitude()
+        end)
         stopLocationUpdates()
-        Handler(Looper.getMainLooper()).post(Runnable{
-          run = function()
-            applyCoordinates(lat, lon, true)
-          end
-        })
+        if okRead and lat and lon then
+          Handler(Looper.getMainLooper()).post(Runnable{
+            run = function()
+              applyCoordinates(lat, lon, true)
+            end
+          })
+        end
       end
     end,
     onStatusChanged = function(provider, status, extras) end,
@@ -406,7 +458,6 @@ local function refreshCurrentLocation(forceRefresh, onComplete)
     return
   end
 
-  -- Timeout fallback after 6 seconds so UI never hangs
   Handler(Looper.getMainLooper()).postDelayed(Runnable{
     run = function()
       if not handledFix then
@@ -1591,7 +1642,7 @@ local function openHolyQuranMenu()
           return
         end
         showToast("Searching Quran...")
-        local encoded = URLEncoder.encode(kw, "UTF-8")
+        local encoded = urlEncodeParam(kw)
         httpGet("https://api.alquran.cloud/v1/search/" .. encoded .. "/all/en", function(res, err)
           if not res then
             showToast("Search error: " .. tostring(err))
@@ -2375,47 +2426,57 @@ local function openPrayerTimes()
 
     local function fetchByCoords(lat, lon, cityLabel, countryLabel)
       cardsContainer.removeAllViews()
-      addSwipeCard("Status", "Fetching timings for " .. cityLabel .. "...")
+      addSwipeCard("Status", "Fetching timings for " .. tostring(cityLabel) .. "...")
       local url = "https://api.aladhan.com/v1/timings?latitude=" .. tostring(lat) .. "&longitude=" .. tostring(lon) .. "&method=1&school=" .. tostring(savedAsrSchool)
       httpGet(url, function(res, err)
         if not res then
           cardsContainer.removeAllViews()
-          addSwipeCard("Network Error", tostring(err))
+          addSwipeCard("Network Error", tostring(err or "Check error"))
+          local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", c.accent, c.btnText)
+          btnRetry.setOnClickListener(View.OnClickListener{
+            onClick = function() fetchByCoords(lat, lon, cityLabel, countryLabel) end
+          })
+          cardsContainer.addView(btnRetry)
           return
         end
         local ok, json = pcall(function() return JSONObject(res) end)
-        if ok then
+        if ok and json and json.has("data") then
           renderTimingsData(json, cityLabel, countryLabel, lat, lon)
         else
           cardsContainer.removeAllViews()
-          addSwipeCard("Notice", "Failed to parse prayer timings.")
+          addSwipeCard("Notice", "Could not read prayer timings response.")
         end
       end)
     end
 
     local function fetchByCity(city, country)
       cardsContainer.removeAllViews()
-      addSwipeCard("Status", "Fetching timings for " .. city .. "...")
+      local cleanCity = tostring(city or "Rajanpur"):match("^%s*(.-)%s*$")
+      local cleanCountry = tostring(country or "Pakistan"):match("^%s*(.-)%s*$")
+      if cleanCity == "" then cleanCity = "Rajanpur" end
+      if cleanCountry == "" then cleanCountry = "Pakistan" end
 
-      local url = "https://api.aladhan.com/v1/timingsByCity?city=" .. URLEncoder.encode(city, "UTF-8") .. "&country=" .. URLEncoder.encode(country, "UTF-8") .. "&method=1&school=" .. tostring(savedAsrSchool)
+      addSwipeCard("Status", "Fetching timings for " .. cleanCity .. "...")
+
+      local url = "https://api.aladhan.com/v1/timingsByCity?city=" .. urlEncodeParam(cleanCity) .. "&country=" .. urlEncodeParam(cleanCountry) .. "&method=1&school=" .. tostring(savedAsrSchool)
       httpGet(url, function(res, err)
         if not res then
           cardsContainer.removeAllViews()
-          addSwipeCard("Network Error", tostring(err))
+          addSwipeCard("Network Error", tostring(err or "Check error"))
           local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", c.accent, c.btnText)
           btnRetry.setOnClickListener(View.OnClickListener{
-            onClick = function() fetchByCity(city, country) end
+            onClick = function() fetchByCity(cleanCity, cleanCountry) end
           })
           cardsContainer.addView(btnRetry)
           return
         end
 
         local ok, json = pcall(function() return JSONObject(res) end)
-        if ok then
-          renderTimingsData(json, city, country, savedLat, savedLon)
+        if ok and json and json.has("data") then
+          renderTimingsData(json, cleanCity, cleanCountry, savedLat, savedLon)
         else
           cardsContainer.removeAllViews()
-          addSwipeCard("Notice", "City not found. Please check spelling.")
+          addSwipeCard("Notice", "City not found or invalid response. Please check city/country spelling.")
         end
       end)
     end

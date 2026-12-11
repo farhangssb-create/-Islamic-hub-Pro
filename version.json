@@ -1,5 +1,5 @@
 {
-  "version": "3.5",
+  "version": "5.0",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "v3.5 Update:\n- Added automatic fresh GPS/Network location detection and city/coordinate refresh when moving\n- Automatic Prayer Times, Hijri Date, and Qibla direction refresh on location updates (with manual city fallback)\n- Improved audio/TTS cleanup, context safety, and overall plugin stability"
+  "notes": "Islamic Hub Pro v5.0: Fixed startup 'require' call and runtime/Jieshuo safety checks; improved Hadith numbering & missing translation handling; added Ambiya Ke Qissay (25 Prophets paragraph-by-paragraph), Seerah-un-Nabi ﷺ (22 topics paragraph-by-paragraph), Next Namaz countdown & Sehri/Iftar highlight with offline cache, Tasbeeh history, Custom Duain & Wazaif, Bookmark category filters, and audio/TTS queue overlap protection."
 }

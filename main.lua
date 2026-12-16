@@ -19,10 +19,13 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "5.0"
+local CURRENT_VERSION = "6.0"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
+local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
+local WHATSAPP_GROUP_URL = "https://chat.whatsapp.com/J0WCmWsuY4IEJX9PGFsXkv?s=cl&p=a&iam=2"
 local WHATSAPP_NUMBER = "923323424042"
+local FEEDBACK_EMAIL = "farhantechlab955@gmail.com"
 
 local prefs = ctx.getSharedPreferences("IslamicHubProPrefs_v3", 0)
 local editor = prefs.edit()
@@ -126,13 +129,37 @@ local function showToast(msg)
 end
 
 local function copyToClipboard(text, label)
-  pcall(function()
+  local ok = pcall(function()
     local cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
     if cm then
       local clip = ClipData.newPlainText(label or APP_NAME, tostring(text or ""))
       cm.setPrimaryClip(clip)
       showToast("Copied to clipboard")
+      return true
     end
+    return false
+  end)
+  if not ok then
+    showToast("Could not copy to clipboard")
+  end
+end
+
+local function safeDismissDialog(dlg)
+  if dlg == nil then return end
+  pcall(function()
+    dlg.dismiss()
+  end)
+end
+
+local function runAfterDismiss(dlg, delayMs, fn)
+  safeDismissDialog(dlg)
+  local delay = tonumber(delayMs) or 80
+  pcall(function()
+    Handler(Looper.getMainLooper()).postDelayed(Runnable{
+      run = function()
+        pcall(fn)
+      end
+    }, delay)
   end)
 end
 
@@ -169,6 +196,47 @@ local function openUrl(urlStr)
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     end
     ctx.startActivity(intent)
+  end)
+end
+
+local function openUrlSafeAfterDismiss(dlg, urlStr)
+  runAfterDismiss(dlg, 80, function()
+    openUrl(urlStr)
+  end)
+end
+
+local function urlEncodeParam(val)
+  local s = tostring(val or "")
+  local encoded = nil
+  pcall(function()
+    encoded = tostring(URLEncoder.encode(s, "UTF-8"))
+  end)
+  if encoded and encoded ~= "" then
+    return encoded:gsub("+", "%%20")
+  end
+  return s:gsub(" ", "%%20")
+end
+
+local function openEmailFeedback(subjectStr, bodyStr)
+  local subj = urlEncodeParam(subjectStr or ("Islamic Hub Pro v" .. CURRENT_VERSION .. " Feedback"))
+  local body = urlEncodeParam(bodyStr or ("Assalam-o-Alaikum Hafiz Muhammad Farhan,\n\nFeedback:\n"))
+  local uriStr = "mailto:" .. FEEDBACK_EMAIL .. "?subject=" .. subj .. "&body=" .. body
+  local opened = pcall(function()
+    local intent = Intent(Intent.ACTION_SENDTO, Uri.parse(uriStr))
+    if ctx == service then
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    end
+    ctx.startActivity(intent)
+  end)
+  if not opened then
+    copyToClipboard(FEEDBACK_EMAIL, "Developer Email")
+    showToast("Mail app not found. Copied " .. FEEDBACK_EMAIL)
+  end
+end
+
+local function openEmailAfterDismiss(dlg, subjectStr, bodyStr)
+  runAfterDismiss(dlg, 80, function()
+    openEmailFeedback(subjectStr, bodyStr)
   end)
 end
 
@@ -268,18 +336,6 @@ local function httpGet(urlStr, callback)
       end
     }).start()
   end)
-end
-
-local function urlEncodeParam(val)
-  local s = trimStr(val)
-  local encoded = nil
-  pcall(function()
-    encoded = tostring(URLEncoder.encode(s, "UTF-8"))
-  end)
-  if encoded and encoded ~= "" then
-    return encoded
-  end
-  return s:gsub(" ", "%%20")
 end
 
 -- Distance in kilometers (Haversine) to detect city/location movement
@@ -854,7 +910,7 @@ local function showOverlayDialog(titleText, buildContentFn, onDismissFn)
   btnBack.setOnClickListener(View.OnClickListener{
     onClick = function()
       stopAllAudio()
-      pcall(function() dlg.dismiss() end)
+      safeDismissDialog(dlg)
     end
   })
   root.addView(btnBack)
@@ -921,7 +977,7 @@ local function showRetryDialog(titleText, errorMessage, retryFn)
     local btnRetry = createStyledButton("Retry / Dobara Koshish Karein", c.accent, c.btnText)
     btnRetry.setOnClickListener(View.OnClickListener{
       onClick = function()
-        pcall(function() dlg.dismiss() end)
+        safeDismissDialog(dlg)
         if retryFn then retryFn() end
       end
     })
@@ -929,106 +985,108 @@ local function showRetryDialog(titleText, errorMessage, retryFn)
   end)
 end
 
-local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes)
-  local c = getColors()
-  local dlg = newJieshuoDialog("")
-  local root = LinearLayout(ctx)
-  root.setOrientation(LinearLayout.VERTICAL)
-  root.setBackgroundColor(c.bg)
-  root.setPadding(30, 30, 30, 30)
+local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes, parentDlg)
+  runAfterDismiss(parentDlg, 80, function()
+    local c = getColors()
+    local dlg = newJieshuoDialog("")
+    local root = LinearLayout(ctx)
+    root.setOrientation(LinearLayout.VERTICAL)
+    root.setBackgroundColor(c.bg)
+    root.setPadding(30, 30, 30, 30)
 
-  local titleTv = TextView(ctx)
-  titleTv.setText("Update Available: v" .. tostring(remoteVersion))
-  titleTv.setTextSize(19)
-  titleTv.setTypeface(nil, Typeface.BOLD)
-  titleTv.setTextColor(c.accent)
-  titleTv.setPadding(0, 0, 0, 10)
-  root.addView(titleTv)
+    local titleTv = TextView(ctx)
+    titleTv.setText("Update Available: v" .. tostring(remoteVersion))
+    titleTv.setTextSize(19)
+    titleTv.setTypeface(nil, Typeface.BOLD)
+    titleTv.setTextColor(c.accent)
+    titleTv.setPadding(0, 0, 0, 10)
+    root.addView(titleTv)
 
-  local sub = TextView(ctx)
-  sub.setText("Current Version: v" .. CURRENT_VERSION .. "\n\nWhat's New:")
-  sub.setTextSize(15)
-  sub.setTextColor(c.subtext)
-  sub.setPadding(0, 0, 0, 10)
-  root.addView(sub)
+    local sub = TextView(ctx)
+    sub.setText("Current Version: v" .. CURRENT_VERSION .. "\n\nWhat's New:")
+    sub.setTextSize(15)
+    sub.setTextColor(c.subtext)
+    sub.setPadding(0, 0, 0, 10)
+    root.addView(sub)
 
-  local scroll = ScrollView(ctx)
-  local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 420)
-  scroll.setLayoutParams(lp)
-  scroll.setBackgroundColor(c.card)
-  scroll.setPadding(20, 20, 20, 20)
+    local scroll = ScrollView(ctx)
+    local lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 420)
+    scroll.setLayoutParams(lp)
+    scroll.setBackgroundColor(c.card)
+    scroll.setPadding(20, 20, 20, 20)
 
-  local notesTv = TextView(ctx)
-  notesTv.setText(tostring(releaseNotes or "Bug fixes and improvements."))
-  notesTv.setTextSize(15)
-  notesTv.setTextColor(c.text)
-  scroll.addView(notesTv)
-  root.addView(scroll)
+    local notesTv = TextView(ctx)
+    notesTv.setText(tostring(releaseNotes or "Bug fixes and improvements."))
+    notesTv.setTextSize(15)
+    notesTv.setTextColor(c.text)
+    scroll.addView(notesTv)
+    root.addView(scroll)
 
-  local btnUpdate = Button(ctx)
-  btnUpdate.setText("Update Now")
-  btnUpdate.setAllCaps(false)
-  btnUpdate.setBackgroundColor(c.accent)
-  btnUpdate.setTextColor(c.btnText)
+    local btnUpdate = Button(ctx)
+    btnUpdate.setText("Update Now")
+    btnUpdate.setAllCaps(false)
+    btnUpdate.setBackgroundColor(c.accent)
+    btnUpdate.setTextColor(c.btnText)
 
-  local btnLater = Button(ctx)
-  btnLater.setText("Later")
-  btnLater.setAllCaps(false)
-  btnLater.setBackgroundColor(c.card)
-  btnLater.setTextColor(c.text)
+    local btnLater = Button(ctx)
+    btnLater.setText("Later")
+    btnLater.setAllCaps(false)
+    btnLater.setBackgroundColor(c.card)
+    btnLater.setTextColor(c.text)
 
-  btnUpdate.setOnClickListener(View.OnClickListener{
-    onClick = function()
-      btnUpdate.setEnabled(false)
-      btnUpdate.setText("Downloading...")
-      httpGet(downloadUrl, function(codeData, err)
-        if codeData and #tostring(codeData) > 200 then
-          local targetPath = findScriptFilePath()
-          if targetPath then
-            local wrote = pcall(function()
-              local fos = FileOutputStream(targetPath, false)
-              local fw = OutputStreamWriter(fos, "UTF-8")
-              fw.write(tostring(codeData))
-              fw.flush()
-              fw.close()
-            end)
-            if wrote then
-              pcall(function() dlg.dismiss() end)
-              local okDlg = newJieshuoDialog("Update Successful")
-              okDlg.setMessage("Islamic Hub Pro has been updated to Version " .. tostring(remoteVersion) .. " at:\n" .. targetPath .. "\n\nPlease reopen the plugin to apply changes.")
-              okDlg.setPositiveButton("OK", nil)
-              pcall(function() okDlg.show() end)
-              return
+    btnUpdate.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        btnUpdate.setEnabled(false)
+        btnUpdate.setText("Downloading...")
+        httpGet(downloadUrl, function(codeData, err)
+          if codeData and #tostring(codeData) > 200 then
+            local targetPath = findScriptFilePath()
+            if targetPath then
+              local wrote = pcall(function()
+                local fos = FileOutputStream(targetPath, false)
+                local fw = OutputStreamWriter(fos, "UTF-8")
+                fw.write(tostring(codeData))
+                fw.flush()
+                fw.close()
+              end)
+              if wrote then
+                safeDismissDialog(dlg)
+                local okDlg = newJieshuoDialog("Update Successful")
+                okDlg.setMessage("Islamic Hub Pro has been updated to Version " .. tostring(remoteVersion) .. " at:\n" .. targetPath .. "\n\nPlease reopen the plugin to apply changes.")
+                okDlg.setPositiveButton("OK", nil)
+                pcall(function() okDlg.show() end)
+                return
+              end
             end
+            copyToClipboard(codeData, "Islamic Hub Pro v" .. tostring(remoteVersion))
+            safeDismissDialog(dlg)
+            local clipDlg = newJieshuoDialog("Update Downloaded")
+            clipDlg.setMessage("Could not locate plugin path automatically. The v" .. tostring(remoteVersion) .. " code has been copied to your clipboard.")
+            clipDlg.setPositiveButton("OK", nil)
+            pcall(function() clipDlg.show() end)
+          else
+            btnUpdate.setEnabled(true)
+            btnUpdate.setText("Update Now")
+            showToast("Download failed: " .. tostring(err))
           end
-          copyToClipboard(codeData, "Islamic Hub Pro v" .. tostring(remoteVersion))
-          pcall(function() dlg.dismiss() end)
-          local clipDlg = newJieshuoDialog("Update Downloaded")
-          clipDlg.setMessage("Could not locate plugin path automatically. The v" .. tostring(remoteVersion) .. " code has been copied to your clipboard.")
-          clipDlg.setPositiveButton("OK", nil)
-          pcall(function() clipDlg.show() end)
-        else
-          btnUpdate.setEnabled(true)
-          btnUpdate.setText("Update Now")
-          showToast("Download failed: " .. tostring(err))
-        end
-      end)
-    end
-  })
+        end)
+      end
+    })
 
-  btnLater.setOnClickListener(View.OnClickListener{
-    onClick = function() pcall(function() dlg.dismiss() end) end
-  })
+    btnLater.setOnClickListener(View.OnClickListener{
+      onClick = function() safeDismissDialog(dlg) end
+    })
 
-  root.addView(btnUpdate)
-  root.addView(btnLater)
-  pcall(function()
-    dlg.setView(root)
-    dlg.show()
+    root.addView(btnUpdate)
+    root.addView(btnLater)
+    pcall(function()
+      dlg.setView(root)
+      dlg.show()
+    end)
   end)
 end
 
-local function checkForUpdates(manual)
+local function checkForUpdates(manual, parentDlg)
   if manual then showToast("Checking for updates...") end
   httpGet(VERSION_JSON_URL .. "?t=" .. tostring(System.currentTimeMillis()), function(body, err)
     if not body then
@@ -1045,7 +1103,7 @@ local function checkForUpdates(manual)
     local notes = json.optString("notes", "")
     if remoteVer ~= "" and compareVersions(remoteVer, CURRENT_VERSION) > 0 and dlUrl ~= "" then
       pcall(function()
-        showUpdateDialog(remoteVer, dlUrl, notes)
+        showUpdateDialog(remoteVer, dlUrl, notes, parentDlg)
       end)
     elseif manual then
       showToast("You are already using the latest version (Version " .. CURRENT_VERSION .. ")")
@@ -1089,7 +1147,7 @@ local function removeBookmarkAt(indexZeroBased)
   end)
 end
 
--- Custom Duain & Wazaif System (v5.0)
+-- Custom Duain & Wazaif System (v6.0)
 local function getCustomDuas()
   local raw = prefs.getString("custom_duas_json", "[]")
   local ok, arr = pcall(function() return JSONArray(raw) end)
@@ -1138,7 +1196,7 @@ local function openCustomDuainWazaif()
             arr.put(obj)
             saveCustomDuasArray(arr)
             showToast("Saved Custom Dua / Wazifa")
-            pcall(function() dlg.dismiss() end)
+            safeDismissDialog(dlg)
             openCustomDuainWazaif()
           end
         })
@@ -1217,7 +1275,7 @@ local function openCustomDuainWazaif()
                 pcall(function() arr.put(idx, updated) end)
                 saveCustomDuasArray(arr)
                 showToast("Updated")
-                pcall(function() dlg.dismiss() end)
+                safeDismissDialog(dlg)
                 openCustomDuainWazaif()
               end
             })
@@ -1256,7 +1314,7 @@ local function openCustomDuainWazaif()
             end
             saveCustomDuasArray(newArr)
             showToast("Deleted")
-            pcall(function() dlg.dismiss() end)
+            safeDismissDialog(dlg)
             openCustomDuainWazaif()
           end
         })
@@ -1294,17 +1352,21 @@ local function openParagraphStoryReader(sectionTitle, entryTitle, paragraphs, bo
 
     local btnPrev = createStyledButton("Previous Paragraph", c.card, c.text)
     local btnNext = createStyledButton("Next Paragraph", c.accent, c.btnText)
+    local btnJumpPara = createStyledButton("Jump to Paragraph (1 - " .. tostring(#paragraphs) .. ")", c.card, c.text)
     local btnListen = createStyledButton("Listen Paragraph (TTS)", c.accent, c.btnText)
     local btnStop = createStyledButton("Stop Voice", c.card, c.text)
     local btnCopy = createStyledButton("Copy Paragraph", c.card, c.text)
+    local btnCopyAll = createStyledButton("Copy Full Topic (" .. tostring(#paragraphs) .. " Paras)", c.card, c.text)
     local btnShare = createStyledButton("Share Paragraph on WhatsApp", c.card, c.text)
     local btnBookmark = createStyledButton("Bookmark Paragraph", c.card, c.text)
 
     body.addView(btnPrev)
     body.addView(btnNext)
+    body.addView(btnJumpPara)
     body.addView(btnListen)
     body.addView(btnStop)
     body.addView(btnCopy)
+    body.addView(btnCopyAll)
     body.addView(btnShare)
     body.addView(btnBookmark)
 
@@ -1314,6 +1376,7 @@ local function openParagraphStoryReader(sectionTitle, entryTitle, paragraphs, bo
       local paraText = tostring(paragraphs[pIdx] or "")
       tvStep.setText(sectionTitle .. " | Paragraph " .. tostring(pIdx) .. " of " .. tostring(#paragraphs))
       tvPara.setText(paraText)
+      btnJumpPara.setText("Jump to Paragraph (" .. tostring(pIdx) .. "/" .. tostring(#paragraphs) .. ")")
       pcall(function()
         editor.putInt(resumePrefix .. "_pidx", pIdx).apply()
       end)
@@ -1343,6 +1406,30 @@ local function openParagraphStoryReader(sectionTitle, entryTitle, paragraphs, bo
       end
     })
 
+    btnJumpPara.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local input = EditText(ctx)
+        input.setHint("Enter paragraph number (1 - " .. tostring(#paragraphs) .. ")")
+        input.setInputType(2)
+        local jDlg = newJieshuoDialog("Jump to Paragraph")
+        jDlg.setView(input)
+        jDlg.setPositiveButton("Go", DialogInterface.OnClickListener{
+          onClick = function()
+            local num = tonumber(input.getText().toString())
+            if num and num >= 1 and num <= #paragraphs then
+              stopAllAudio()
+              pIdx = math.floor(num)
+              updateParaView()
+            else
+              showToast("Enter number between 1 and " .. tostring(#paragraphs))
+            end
+          end
+        })
+        jDlg.setNegativeButton("Cancel", nil)
+        pcall(function() jDlg.show() end)
+      end
+    })
+
     btnListen.setOnClickListener(View.OnClickListener{
       onClick = function()
         speakUrduTTS(tostring(paragraphs[pIdx] or ""), nil)
@@ -1357,6 +1444,12 @@ local function openParagraphStoryReader(sectionTitle, entryTitle, paragraphs, bo
       onClick = function()
         local paraText = tostring(paragraphs[pIdx] or "")
         copyToClipboard(entryTitle .. " (Paragraph " .. pIdx .. "/" .. #paragraphs .. ")\n\n" .. paraText)
+      end
+    })
+
+    btnCopyAll.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        copyToClipboard(entryTitle .. "\n\n" .. table.concat(paragraphs, "\n\n"), entryTitle)
       end
     })
 
@@ -1383,10 +1476,56 @@ local AMBIYA_STORIES = {
   {
     name = "1. Hazrat Adam (A.S.)",
     paras = {
-      "Hazrat Adam (A.S.) insaniyat ke pehle insaan aur pehle Nabi hain. Allah Ta'ala ne unhein mitti se paida farmaya aur apni rooh phoonki.",
-      "Farishton ko Hazrat Adam (A.S.) ke samne ta'zeemi sajde ka hukam diya gaya, jabke Iblis ne takabbur ki wajah se inkar kiya.",
-      "Hazrat Adam (A.S.) aur Hazrat Hawwa ko jannat mein rakha gaya, lekin ek khaas darakht ke qareeb na jaane ki tanbeeh ki gayi.",
-      "Shaitan ke behkawe mein aakar laghzish hui to dono ne nidamat ke saath rabbul izzat se tauba ki: 'Rabbena zalamna anfusana...'. Allah ne tauba qubool farmai aur zameen par khilafat aur hidayat ki zimmedari ke saath bheja."
+      "Hazrat Adam (A.S.) insaniyat ke pehle insaan aur silsila-e-nabuwat ke pehle Nabi hain, jinhein Allah Ta'ala ne apni qudrat aur hikmat se paida farmaya.",
+      "Quran-e-Majeed mein Allah Ta'ala ne farmaya ke woh zameen mein ek khalifa (naib) banane wale hain, jo haq, insaf, aur ibadat ke saath zimmedari nibhayega.",
+      "Jab Allah ne zameen mein khalifa banane ka irada zahir farmaya to farishton ne adab ke saath arz kiya ke kya tu aise ko banayega jo zameen mein fasad phailayega aur khoon bahayega, jabke hum teri hamd aur taqdees bayan karte hain.",
+      "Allah Ta'ala ne farishton ko jawab diya ke 'Main woh jaanta hoon jo tum nahi jaante', jis se zahir hua ke insani takhleeq mein aisi hikmaten posheeda hain jo abhi samne aani hain.",
+      "Hazrat Adam (A.S.) ki takhleeq ka madda zameen ki mitti thi, jisme mukhtalif rangon aur khususiyaat ki mitti shamil thi, is liye aulad-e-Adam mein bhi mukhtalif rang aur mizaj paaye jate hain.",
+      "Allah Ta'ala ne apne haath se (ya khaas qudrat-e-kamila se) Hazrat Adam (A.S.) ki takhleeq farmayi aur un mein apni taraf se rooh phoonki.",
+      "Rooh phoonke jaane ke baad Hazrat Adam (A.S.) ne chheenk li aur Allah ke ilham se 'Alhamdulillah' kaha, jis par Rab ne farmaya: 'Yarhamuka Rabbuka' (tujh par tera Rab rehem farmaye).",
+      "Allah Ta'ala ne Hazrat Adam (A.S.) ko tamaam cheezon ke naam sikhaaye, yani unhein ilm, samajh, aur ma'rifat ki woh qudrat di jo farishton ko nahi di gayi thi.",
+      "Phir Allah ne un cheezon ke naam farishton ke samne pesh kiye aur farmaya ke agar tum sachay ho to mujhe inke naam batao.",
+      "Farishton ne apni bargah mein tasleem kiya: 'Subhanaka la ilma lana illa ma allamtana' — aye Allah, tu paak hai, humein utna hi ilm hai jitna tune humein sikhaya hai.",
+      "Iske baad Allah ne Hazrat Adam (A.S.) se farmaya ke woh farishton ko un cheezon ke naam batayein, aur jab unhon ne naam bata diye to insani ilm ki fazilat wazeh ho gayi.",
+      "Allah ne farishton ko hukam diya ke Hazrat Adam (A.S.) ko sajda karo, to tamaam farishton ne Allah ke hukam ki ta'meel mein sajda kiya.",
+      "Sirf Iblis ne takabbur aur zidd ki wajah se sajda karne se inkar kiya aur apne aap ko mitti se bane hue insaan se behtar samajhne laga.",
+      "Allah ne Iblis se poocha ke kis cheez ne tujhe rok diya ke tu us hasti ko sajda kare jise maine apne haath se banaya, kya tune takabbur kiya ya tu un mein hai jo unche martbe wale hain.",
+      "Iblis ne apni ghalat qiyas-arai pesh karte hue kaha: 'Ana khairun minhu khalaqtani min narin wa khalaqtahu min tin' — main is se behtar hoon, tune mujhe aag se paida kiya aur ise mitti se.",
+      "Yeh pehla takabbur tha jisne Iblis ko rehmat-e-ilahi se door kiya aur us par mardoodiyat aur lanat ka faisla saabit hua.",
+      "Iblis ne Allah se qiyamat ke din tak mohlat mangi taake woh aulad-e-Adam ko gumrah kar sake, aur Allah ne use uski aazmaish ke daire mein mohlat di.",
+      "Iblis ne dhamki di ke woh aulad-e-Adam ke samne, peechay, daayein, aur baayein har taraf se aakar unhein gherega aur unmein se aksar ko shukr-guzar nahi payega.",
+      "Iske muqable mein Allah Ta'ala ne wazeh farmaya ke mere mukhlis bandon par Iblis ka koi zor nahi chalega.",
+      "Hazrat Adam (A.S.) aur unki rafeeqa-e-hayat Hazrat Hawwa ko jannat mein rehne aur wahan ki ne'maton se ba-faraghat khane peene ki ijazat di gayi.",
+      "Jannat mein har jagah khane peene ki khuli chhoot thi, siwaye ek khaas darakht ke jiske qareeb jaane se Allah ne mana farmaya tha.",
+      "Allah ne farmaya ke is darakht ke qareeb na jaana, warna tum zaalimon mein se ho jaoge.",
+      "Shaitan ne jannat mein bhi dhoka dene aur ghaflat mein daalne ki koshish ki aur unhein yeh yaqeen dilane ki koshish ki ke is darakht ka phal khane se hamesha rehne ya farishta banne ka darja mil sakta hai.",
+      "Shaitan ne jhooti qasmen kha kar yeh zahir kiya ke woh unka khair-khwah aur naseehat karne wala hai.",
+      "Aakhir-kar us darakht se kha lene ki laghzish sarzad hui, aur dono ke samne unka libas-e-jannat (ya satr ka parda) zahir ho gaya.",
+      "Dono ne jannat ke darakhton ke patton se apna satr dhanpne ki koshish ki aur apni ghalati par nihayat sharminda aur nidamat-zada hue.",
+      "Yahan insani fitrat ka ek bohot bara sabq samne aata hai ke ghalati ke baad chhupane ya zid karne ke bajaye foran Allah ki taraf ruju karna chahiye.",
+      "Hazrat Adam (A.S.) aur Hazrat Hawwa ne baghair kisi bahane ke apni laghzish ka iqrar kiya aur Rab ke huzoor girya-o-zari ki.",
+      "Quran ne unki woh mashhoor dua mehfooz farmayi: 'Rabbana zalamna anfusana wa in lam taghfir lana wa tarhamna lanakunanna minal khasirin'.",
+      "Is dua ka matlab hai: 'Aye hamare Rab! Humne apni jaanon par zulm kiya, aur agar tu humein na bakhshe aur hum par rehem na farmaye to hum yaqeenan nuqsan uthane walon mein se ho jayenge.'",
+      "Allah Ta'ala ne Hazrat Adam (A.S.) ko chand kalimaat sikhaaye (tauba ke alfaaz), jin ke zariye unhon ne maafi mangi aur Allah ne unki tauba qubool farmai.",
+      "Allah Ta'ala 'Tawwab' (bohot zyada tauba qubool karne wala) aur 'Rahim' (nihayat meherban) hai, is liye usne unhein maaf farma diya.",
+      "Phir Allah ne hukam diya ke tum sab (Adam, Hawwa, aur Shaitan) zameen par utar jao, aur har ek doosre ka dushman rahega.",
+      "Zameen par aane ke baad bhi Allah ne unhein be-sahar nahi chhora balkay farmaya ke jab bhi meri taraf se koi hidayat aaye to jo meri hidayat ki pairawi karega use na koi khauf hoga aur na koi gham.",
+      "Aur jo meri hidayat se munh morega uske liye tang aur mushkil zindagi hogi aur qiyamat ke din use andha kar ke uthaya jayega.",
+      "Hazrat Adam (A.S.) ne zameen par aakar ibadat, khidmat, aur aulad ki tarbiyat ka aaghaz kiya.",
+      "Aap ke do betay Habeel aur Qabeel ka waqia Quran mein zikr hua hai, jo qurbani, hasad, aur na-haq qatl ki pehli misal hai.",
+      "Habeel ne khalis niyyat se behtareen maal ki qurbani pesh ki jo qubool hui, jabke Qabeel ne na-pasandida cheez pesh ki aur qubool na hone par hasad mein mubtila hua.",
+      "Qabeel ne apne bhai ko qatal kar diya aur us waqt woh hairan hua ke is laash ka kya kare, phir Allah ne ek kauwa bheja jo zameen khod kar apna hissa dafan karne ka tareeqa dikhata tha.",
+      "Hazrat Adam (A.S.) ne is waqie par sakht gham aur ranj ka izhar kiya, kyunke aulad ke darmiyan yeh pehli badi tabahi thi.",
+      "Hazrat Adam (A.S.) ke baad unki aulad mein Hazrat Shees (A.S.) aur deegar nek log aaye jinhone tauheed aur deen ki shama roshan rakhi.",
+      "Har daur mein insaan ko do raaston ka samna raha: ek raasta Allah ki itaat, shukr, aur tauba ka, aur doosra raasta Shaitan ki pairawi aur ghaflat ka.",
+      "Hazrat Adam (A.S.) ki zindagi humein sikhati hai ke insaan khata ka putla zaroor hai, lekin behtareen khatakar woh hain jo foran tauba aur islah karte hain.",
+      "Aap ki seerat mein insaniyat ki izzat, ilm ki ahmiyat, aur Allah par mukammal tawakkul ka paigham mojood hai.",
+      "Jab bhi momin koi gunah ya kotahi kar baithe to Hazrat Adam (A.S.) ki tarah mayus hone ke bajaye Allah ki rehmat se maafi mangni chahiye.",
+      "Zameen par aabadi aur tamaddun ki pehli buniyad Hazrat Adam (A.S.) ke daur mein rakhi gayi, jahan zaban, ilm, aur ibadat ne parwan charha.",
+      "Quran-e-Majeed mein mukhtalif jagahon par Hazrat Adam (A.S.) ka zikr aakar insaan ko uski asal (mitti aur rooh) yaad dilata hai taake woh takabbur se bache.",
+      "Jis insaan ko apni asal aur apne Rab ki qudrat yaad rehti hai, woh zulm, ghamand, aur na-shukri se bach kar ek behtar insaan banta hai.",
+      "Hazrat Adam (A.S.) ka qissa hamesha ke liye yeh paigham deta hai ke hidayat ka rasta itaat, tawazu, aur sachchi tauba se khulta hai.",
+      "Allah Ta'ala hazrat Adam (A.S.) aur tamaam Ambiya-e-Kiram par apni rehmaten aur salamtiyan nazil farmaye. Ameen."
     }
   },
   {
@@ -2041,7 +2180,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         btnNextSurah.setOnClickListener(View.OnClickListener{
           onClick = function()
             stopAllAudio()
-            pcall(function() dlg.dismiss() end)
+            safeDismissDialog(dlg)
             fetchSurahAndOpen(sId + 1, 1, false)
           end
         })
@@ -2052,7 +2191,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         btnPrevSurah.setOnClickListener(View.OnClickListener{
           onClick = function()
             stopAllAudio()
-            pcall(function() dlg.dismiss() end)
+            safeDismissDialog(dlg)
             fetchSurahAndOpen(sId - 1, 1, false)
           end
         })
@@ -4082,7 +4221,7 @@ local function openBookmarksMenu()
       onClick = function()
         pcall(function() editor.putString("bookmarks_json", "[]").apply() end)
         showToast("All bookmarks cleared")
-        pcall(function() dlg.dismiss() end)
+        safeDismissDialog(dlg)
       end
     })
     body.addView(btnClear)
@@ -4090,7 +4229,7 @@ local function openBookmarksMenu()
 end
 
 local function openSettings()
-  showOverlayDialog("Settings", function(body, c)
+  showOverlayDialog("Settings", function(body, c, dlg)
     local lblAutoLoc = TextView(ctx)
     lblAutoLoc.setText("Automatic GPS / Location Refresh:")
     lblAutoLoc.setTextColor(c.text)
@@ -4248,24 +4387,42 @@ local function openSettings()
 
     local btnCheckUpd = createStyledButton("Check for Plugin Updates", c.accent, c.btnText)
     btnCheckUpd.setOnClickListener(View.OnClickListener{
-      onClick = function() checkForUpdates(true) end
+      onClick = function() checkForUpdates(true, dlg) end
     })
     devCard.addView(btnCheckUpd)
 
     local btnTg = createStyledButton("Join Telegram Channel (Farhan Tech Lab)", c.bg, c.text)
     btnTg.setOnClickListener(View.OnClickListener{
-      onClick = function() openUrl(TELEGRAM_URL) end
+      onClick = function() openUrlSafeAfterDismiss(dlg, TELEGRAM_URL) end
     })
     devCard.addView(btnTg)
+
+    local btnWaGroup = createStyledButton("Join WhatsApp Group (" .. WHATSAPP_GROUP_NAME .. ")", c.bg, c.text)
+    btnWaGroup.setOnClickListener(View.OnClickListener{
+      onClick = function() openUrlSafeAfterDismiss(dlg, WHATSAPP_GROUP_URL) end
+    })
+    devCard.addView(btnWaGroup)
 
     local btnWa = createStyledButton("WhatsApp Feedback", c.bg, c.text)
     btnWa.setOnClickListener(View.OnClickListener{
       onClick = function()
         local fbText = "Assalam-o-Alaikum Hafiz Muhammad Farhan! Feedback regarding Islamic Hub Pro v" .. CURRENT_VERSION .. ":"
-        openUrl("https://wa.me/" .. WHATSAPP_NUMBER .. "?text=" .. urlEncodeParam(fbText))
+        openUrlSafeAfterDismiss(dlg, "https://wa.me/" .. WHATSAPP_NUMBER .. "?text=" .. urlEncodeParam(fbText))
       end
     })
     devCard.addView(btnWa)
+
+    local btnEmail = createStyledButton("Send Email Feedback (" .. FEEDBACK_EMAIL .. ")", c.bg, c.text)
+    btnEmail.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        openEmailAfterDismiss(
+          dlg,
+          "Feedback - Islamic Hub Pro v" .. CURRENT_VERSION,
+          "Assalam-o-Alaikum Hafiz Muhammad Farhan,\n\nFeedback regarding Islamic Hub Pro v" .. CURRENT_VERSION .. ":\n"
+        )
+      end
+    })
+    devCard.addView(btnEmail)
 
     body.addView(devCard)
   end)
@@ -4286,7 +4443,7 @@ local function showMainMenu()
   tvNotice.setTextSize(14)
   tvNotice.setPadding(0, 0, 0, 14)
   tvNotice.setOnClickListener(View.OnClickListener{
-    onClick = function() openUrl(TELEGRAM_URL) end
+    onClick = function() openUrlSafeAfterDismiss(dlg, TELEGRAM_URL) end
   })
   root.addView(tvNotice)
 
@@ -4333,7 +4490,7 @@ local function showMainMenu()
     onClick = function()
       stopAllAudio()
       stopLocationUpdates()
-      pcall(function() dlg.dismiss() end)
+      safeDismissDialog(dlg)
     end
   })
   menuList.addView(btnExit)
@@ -4352,7 +4509,7 @@ local function showMainMenu()
 
   if not updateCheckedOnBoot then
     updateCheckedOnBoot = true
-    checkForUpdates(false)
+    checkForUpdates(false, dlg)
   end
 end
 

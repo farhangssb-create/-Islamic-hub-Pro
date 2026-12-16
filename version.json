@@ -1,5 +1,5 @@
 {
-  "version": "5.0",
+  "version": "6.0",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Islamic Hub Pro v5.0: Fixed startup 'require' call and runtime/Jieshuo safety checks; improved Hadith numbering & missing translation handling; added Ambiya Ke Qissay (25 Prophets paragraph-by-paragraph), Seerah-un-Nabi ﷺ (22 topics paragraph-by-paragraph), Next Namaz countdown & Sehri/Iftar highlight with offline cache, Tasbeeh history, Custom Duain & Wazaif, Bookmark category filters, and audio/TTS queue overlap protection."
+  "notes": "Version 6.0:\n- Fixed require 'import' on line 1\n- Added Farhan Tech Lab WhatsApp Group and Gmail feedback (farhantechlab955@gmail.com)\n- Fixed dialog dismiss and delayed intent launch for links, WhatsApp, and email\n- Added Jump to Paragraph, Copy Full Topic, and safe index/audio handling in story reader"
 }

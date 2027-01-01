@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.6"
+local CURRENT_VERSION = "7.7"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -311,7 +311,7 @@ local function httpGet(urlStr, callback)
         pcall(function()
           Handler(Looper.getMainLooper()).post(Runnable{
             run = function()
-              if callback then callback(result, errMsg) end
+              if callback then pcall(callback, result, errMsg) end
             end
           })
         end)
@@ -1024,7 +1024,7 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes, parent
         btnUpdate.setText("Downloading...")
         local dlSep = downloadUrl:find("?", 1, true) and "&" or "?"
         httpGet(downloadUrl .. dlSep .. "t=" .. tostring(System.currentTimeMillis()), function(codeData, err)
-          if codeData and #tostring(codeData) > 200 and tostring(codeData):find('CURRENT_VERSION = "' .. tostring(remoteVersion) .. '"', 1, true) then
+          if codeData and #tostring(codeData) > 50000 and tostring(codeData):find('showMainMenu', 1, true) and tostring(codeData):find('CURRENT_VERSION = "' .. tostring(remoteVersion) .. '"', 1, true) then
             local targetPath = findScriptFilePath()
             if targetPath then
               local wrote = pcall(function()
@@ -3093,7 +3093,7 @@ local function openDigitalTasbeeh()
 end
 
 local function openBookmarksMenu()
-  local categories = {"All", "Quran", "Hadith", "Dua", "Custom", "General"}
+  local categories = {"All", "Quran", "Hadith"}
   local selectedCat = "All"
 
   showOverlayDialog("My Bookmarks", function(body, c, dlg)
@@ -3182,7 +3182,7 @@ local function openBookmarksMenu()
       onClick = function()
         pcall(function() editor.putString("bookmarks_json", "[]").apply() end)
         showToast("All bookmarks cleared")
-        safeDismissDialog(dlg)
+        renderBookmarksList()
       end
     })
     body.addView(btnClear)
@@ -3599,7 +3599,7 @@ local function showMainMenu()
   pcall(checkInPluginReminders)
   if not updateCheckedOnBoot then
     updateCheckedOnBoot = true
-    checkForUpdates(false, dlg)
+    checkForUpdates(false, nil)
   end
 end
 

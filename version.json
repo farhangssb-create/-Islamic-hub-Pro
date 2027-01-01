@@ -1,5 +1,5 @@
 {
-  "version": "7.6",
+  "version": "7.7",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.6:\n- Update cache fix: update foran milega\n- Urdu translation audio aur Hifz Repeat bug fix\n- Maghrib card, Hadith number heading fix\n- Fazool headings/things removed, bookmark duplicate band\n- Tasbeeh totals, prayer cache date, Settings grouping fix"
+  "notes": "Version 7.7:\n- Update cache fix, update dialog ke baad main menu band nahi hoga\n- Urdu audio/Hifz, Maghrib card, Hadith heading fix\n- Fazool headings/things removed, deep bug fixes"
 }

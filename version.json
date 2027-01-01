@@ -1,5 +1,5 @@
 {
-  "version": "7.2",
+  "version": "7.3",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.2:\n- Roz ki Ayat & Hadith\n- Hifz Repeat aur Audio Sleep Timer\n- Friday Surah Al-Kahf reminder aur Ramadan Sehri/Iftar countdown\n- Settings mein saaf sections, reminders plugin khulne par\n- Layout easy, Quran/Hadith upar wahi order"
+  "notes": "Version 7.3:\n- Fazool Share on WhatsApp buttons saaray hataye, Copy rehta hai\n- Settings mein duplicate Telegram/WhatsApp/Email buttons hataye, Connect With Us end par hai\n- Personal WhatsApp number code se hataya\n- Dead auto-play code saaf"
 }

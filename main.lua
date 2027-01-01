@@ -19,12 +19,11 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.2"
+local CURRENT_VERSION = "7.3"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
 local WHATSAPP_GROUP_URL = "https://chat.whatsapp.com/J0WCmWsuY4IEJX9PGFsXkv?s=cl&p=a&iam=2"
-local WHATSAPP_NUMBER = "923323424042"
 local FEEDBACK_EMAIL = "farhantechlab955@gmail.com"
 local WEBSITE_URL = "https://farhantechlab.github.io/"
 local YOUTUBE_URL = "https://www.youtube.com/@FarhanGssb"
@@ -59,7 +58,6 @@ local ttsReady = false
 local isPlayingAudio = false
 local audioSessionToken = 0
 local currentSpeed = 1.0
-local autoPlayMode = "stop"
 local updateCheckedOnBoot = false
 local ttsDoneCallback = nil
 local toneGen = nil
@@ -168,32 +166,6 @@ local function runAfterDismiss(dlg, delayMs, fn)
       end
     }, delay)
   end)
-end
-
-local function shareOnWhatsApp(text)
-  local msg = tostring(text or "")
-  local sent = pcall(function()
-    local intent = Intent(Intent.ACTION_SEND)
-    intent.setType("text/plain")
-    intent.setPackage("com.whatsapp")
-    intent.putExtra(Intent.EXTRA_TEXT, msg)
-    if ctx == service then
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    end
-    ctx.startActivity(intent)
-  end)
-  if not sent then
-    pcall(function()
-      local intent = Intent(Intent.ACTION_SEND)
-      intent.setType("text/plain")
-      intent.putExtra(Intent.EXTRA_TEXT, msg)
-      local chooser = Intent.createChooser(intent, "Share on WhatsApp")
-      if ctx == service then
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      end
-      ctx.startActivity(chooser)
-    end)
-  end
 end
 
 local function openUrl(urlStr)
@@ -1298,11 +1270,6 @@ local function openCustomDuainWazaif()
         })
         card.addView(btnCopy)
 
-        local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
-        btnShare.setOnClickListener(View.OnClickListener{
-          onClick = function() shareOnWhatsApp(curTitle .. "\n\n" .. curText .. "\n\nShared via Islamic Hub Pro") end
-        })
-        card.addView(btnShare)
 
         local btnBm = createStyledButton("Save to Bookmarks", c.bg, c.text)
         btnBm.setOnClickListener(View.OnClickListener{
@@ -1589,15 +1556,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
           hifzLeft = hifzLeft - 1
           audioStatus.setText("Hifz Repeat baqi: " .. tostring(hifzLeft))
           playCurrentAyah()
-        elseif autoPlayMode == "repeat" then
-          playCurrentAyah()
-        elseif autoPlayMode == "continuous" then
-          if currentIndex < #ayahsList then
-            currentIndex = currentIndex + 1
-            playCurrentAyah()
-          else
-            audioStatus.setText("Surah / Section Completed")
-          end
         else
           audioStatus.setText("Stopped after Ayah")
         end
@@ -2259,18 +2217,6 @@ local function openHadithSection()
       })
       hBody.addView(btnCopyH)
 
-      local btnShareWaH = createStyledButton("Share on WhatsApp", hc.card, hc.text)
-      btnShareWaH.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          if currentUrduText ~= "" or currentArabicText ~= "" then
-            local fullText = b.name .. " - Hadith #" .. tostring(currentH)
-            if currentArabicText ~= "" then fullText = fullText .. "\n\n" .. currentArabicText end
-            if currentUrduText ~= "" then fullText = fullText .. "\n\n" .. currentUrduText end
-            shareOnWhatsApp(fullText .. "\n\nShared via Islamic Hub Pro")
-          end
-        end
-      })
-      hBody.addView(btnShareWaH)
 
       local btnBm = createStyledButton("Bookmark Hadith", hc.card, hc.text)
       btnBm.setOnClickListener(View.OnClickListener{
@@ -2464,11 +2410,6 @@ local function openKalimasAndNamaz()
       })
       body.addView(btnCopy)
 
-      local btnShare = createStyledButton("Share on WhatsApp", c.card, c.text)
-      btnShare.setOnClickListener(View.OnClickListener{
-        onClick = function() shareOnWhatsApp(k.title .. "\n\n" .. tostring(k.ar or "") .. "\n\n" .. tostring(k.ur or "") .. "\n\nShared via Islamic Hub Pro") end
-      })
-      body.addView(btnShare)
     end)
   end
 
@@ -2513,14 +2454,6 @@ local function openKalimasAndNamaz()
       })
       card.addView(btnOpenFocus)
 
-      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
-      btnShare.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          pcall(function() editor.putInt("kalima_resume_idx", idx).putString("kalima_resume_label", k.title).apply() end)
-          shareOnWhatsApp(k.title .. "\n\n" .. tostring(k.ar or "") .. "\n\n" .. tostring(k.ur or "") .. "\n\nShared via Islamic Hub Pro")
-        end
-      })
-      card.addView(btnShare)
 
       local btnCopy = createStyledButton("Copy", c.bg, c.text)
       btnCopy.setOnClickListener(View.OnClickListener{
@@ -2574,11 +2507,6 @@ local function openMasnoonDuain()
       })
       body.addView(btnStop)
 
-      local btnShare = createStyledButton("Share on WhatsApp", c.card, c.text)
-      btnShare.setOnClickListener(View.OnClickListener{
-        onClick = function() shareOnWhatsApp(d.title .. "\n\n" .. tostring(d.ar or "") .. "\n\n" .. tostring(d.ur or "") .. "\n\nShared via Islamic Hub Pro") end
-      })
-      body.addView(btnShare)
 
       local btnBm = createStyledButton("Bookmark Dua", c.card, c.text)
       btnBm.setOnClickListener(View.OnClickListener{
@@ -2629,14 +2557,6 @@ local function openMasnoonDuain()
       })
       card.addView(btnOpenDua)
 
-      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
-      btnShare.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          pcall(function() editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply() end)
-          shareOnWhatsApp(d.title .. "\n\n" .. tostring(d.ar or "") .. "\n\n" .. tostring(d.ur or "") .. "\n\nShared via Islamic Hub Pro")
-        end
-      })
-      card.addView(btnShare)
 
       local btnBm = createStyledButton("Bookmark Dua", c.bg, c.text)
       btnBm.setOnClickListener(View.OnClickListener{
@@ -2703,11 +2623,6 @@ local function openAsmaUlHusna()
       })
       card.addView(btnListen)
 
-      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
-      btnShare.setOnClickListener(View.OnClickListener{
-        onClick = function() shareOnWhatsApp("Asma-ul-Husna:\n" .. tostring(item.ar or "") .. "\n" .. tostring(item.ur or "") .. "\n\nShared via Islamic Hub Pro") end
-      })
-      card.addView(btnShare)
 
       body.addView(card)
     end
@@ -2746,11 +2661,6 @@ local function openIslamicCalendarGuide()
       tvD.setTextSize(savedFontSize)
       card.addView(tvD)
 
-      local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
-      btnShare.setOnClickListener(View.OnClickListener{
-        onClick = function() shareOnWhatsApp(m.title .. "\n\n" .. m.desc .. "\n\nShared via Islamic Hub Pro") end
-      })
-      card.addView(btnShare)
 
       body.addView(card)
     end
@@ -2848,9 +2758,6 @@ local function openPrayerTimes()
     local btnFetch = createStyledButton("Get Timings for Entered City", c.card, c.text)
     body.addView(btnFetch)
 
-    local btnShareTimings = createStyledButton("Share All Timings on WhatsApp", c.card, c.text)
-    btnShareTimings.setVisibility(View.GONE)
-    body.addView(btnShareTimings)
 
     local btnCopyTimings = createStyledButton("Copy All Timings", c.card, c.text)
     btnCopyTimings.setVisibility(View.GONE)
@@ -2884,7 +2791,6 @@ local function openPrayerTimes()
 
     local function renderTimingsData(json, cityLabel, countryLabel, fallbackLat, fallbackLon, fromCache)
       cardsContainer.removeAllViews()
-      btnShareTimings.setVisibility(View.GONE)
       btnCopyTimings.setVisibility(View.GONE)
 
       if json and json.has("data") then
@@ -2975,11 +2881,7 @@ local function openPrayerTimes()
           "Isha: " .. t.optString("Isha", "--:--") .. "\n" ..
           "Qibla: " .. qiblaStr
 
-        btnShareTimings.setVisibility(View.VISIBLE)
         btnCopyTimings.setVisibility(View.VISIBLE)
-        btnShareTimings.setOnClickListener(View.OnClickListener{
-          onClick = function() shareOnWhatsApp(latestSummaryText .. "\n\nShared via Islamic Hub Pro") end
-        })
         btnCopyTimings.setOnClickListener(View.OnClickListener{
           onClick = function() copyToClipboard(latestSummaryText, "Prayer Timings") end
         })
@@ -3535,11 +3437,6 @@ local function openBookmarksMenu()
             })
             card.addView(btnCopy)
 
-            local btnShare = createStyledButton("Share on WhatsApp", c.bg, c.text)
-            btnShare.setOnClickListener(View.OnClickListener{
-              onClick = function() shareOnWhatsApp(obj.optString("title", "") .. "\n\n" .. obj.optString("content", "") .. "\n\nShared via Islamic Hub Pro") end
-            })
-            card.addView(btnShare)
 
             local idxToRemove = i
             local btnRemove = createStyledButton("Remove Bookmark", c.bg, c.text)
@@ -3863,7 +3760,7 @@ local function openSettings()
 
     local devCard = createCardContainer(c)
     local devTv = TextView(ctx)
-    devTv.setText("Developer Info and Community\n\nDeveloped by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION .. "\nTelegram: Farhan Tech Lab")
+    devTv.setText("Developed by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION)
     devTv.setTextColor(c.text)
     devTv.setTextSize(15)
     devCard.addView(devTv)
@@ -3874,38 +3771,6 @@ local function openSettings()
     })
     devCard.addView(btnCheckUpd)
 
-    local btnTg = createStyledButton("Join Telegram Channel (Farhan Tech Lab)", c.bg, c.text)
-    btnTg.setOnClickListener(View.OnClickListener{
-      onClick = function() openUrlSafeAfterDismiss(dlg, TELEGRAM_URL) end
-    })
-    devCard.addView(btnTg)
-
-    local btnWaGroup = createStyledButton("Join WhatsApp Group (" .. WHATSAPP_GROUP_NAME .. ")", c.bg, c.text)
-    btnWaGroup.setOnClickListener(View.OnClickListener{
-      onClick = function() openUrlSafeAfterDismiss(dlg, WHATSAPP_GROUP_URL) end
-    })
-    devCard.addView(btnWaGroup)
-
-    local btnWa = createStyledButton("WhatsApp Feedback", c.bg, c.text)
-    btnWa.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local fbText = "Assalam-o-Alaikum Hafiz Muhammad Farhan! Feedback regarding Islamic Hub Pro v" .. CURRENT_VERSION .. ":"
-        openUrlSafeAfterDismiss(dlg, "https://wa.me/" .. WHATSAPP_NUMBER .. "?text=" .. urlEncodeParam(fbText))
-      end
-    })
-    devCard.addView(btnWa)
-
-    local btnEmail = createStyledButton("Send Email Feedback (" .. FEEDBACK_EMAIL .. ")", c.bg, c.text)
-    btnEmail.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        openEmailAfterDismiss(
-          dlg,
-          "Feedback - Islamic Hub Pro v" .. CURRENT_VERSION,
-          "Assalam-o-Alaikum Hafiz Muhammad Farhan,\n\nFeedback regarding Islamic Hub Pro v" .. CURRENT_VERSION .. ":\n"
-        )
-      end
-    })
-    devCard.addView(btnEmail)
 
     body.addView(devCard)
   end)

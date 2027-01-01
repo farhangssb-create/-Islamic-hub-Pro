@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.9"
+local CURRENT_VERSION = "8.0"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -3639,7 +3639,7 @@ local function getDailyCalendarLine()
     local rem = days - ((hy - 1) * 354 + math.floor((3 + 11 * hy) / 30))
     local hm = math.min(12, math.floor((2 * rem) / 59) + 1)
     local hd = rem - ((hm - 1) * 29 + math.floor(hm / 2)) + 1
-    return "Daily Calendar: " .. tostring(sdf.format(Date())) .. " | " .. tostring(d) .. " " .. urduMonths[m] .. " " .. tostring(y) .. " | " .. tostring(hd) .. " " .. hijriMonths[hm] .. " " .. tostring(hy) .. " AH"
+    return tostring(sdf.format(Date())) .. " | " .. tostring(d) .. " " .. urduMonths[m] .. " " .. tostring(y) .. " | " .. tostring(hd) .. " " .. hijriMonths[hm] .. " " .. tostring(hy) .. " AH"
   end)
   if ok and line and line ~= "" then return line end
   return "Daily Calendar"
@@ -3657,7 +3657,9 @@ local function showMainMenu()
   local dailyTv = TextView(ctx)
   dailyTv.setText(getDailyCalendarLine())
   dailyTv.setTextColor(c.accent)
-  dailyTv.setTextSize(16)
+  dailyTv.setTextSize(15)
+  dailyTv.setSingleLine(false)
+  dailyTv.setMaxLines(3)
   dailyTv.setTypeface(nil, Typeface.BOLD)
   dailyTv.setPadding(4, 4, 4, 16)
   dailyTv.setFocusable(true)

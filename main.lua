@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.7"
+local CURRENT_VERSION = "7.8"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -46,7 +46,6 @@ local savedAutoLocation = prefs.getBoolean("auto_location", true)
 local savedHifzRepeat = prefs.getInt("hifz_repeat", 1)
 local savedSleepTimerMin = prefs.getInt("sleep_timer_min", 0)
 local savedDailyReminder = prefs.getBoolean("daily_reminder", true)
-local savedFridayReminder = prefs.getBoolean("friday_kahf_reminder", true)
 local savedPrayerReminder = prefs.getBoolean("prayer_reminder", true)
 local savedLat = tonumber(prefs.getString("last_lat", "")) or nil
 local savedLon = tonumber(prefs.getString("last_lon", "")) or nil
@@ -3250,11 +3249,6 @@ end
 local function checkInPluginReminders()
   local doy, yr, dow = dayOfYearNow()
   local todayKey = tostring(yr) .. "-" .. tostring(doy)
-  if savedFridayReminder and dow == Calendar.FRIDAY and prefs.getString("kahf_reminded_day","") ~= todayKey then
-    pcall(function() editor.putString("kahf_reminded_day", todayKey).apply() end)
-    showToast("Aaj Jummah hai: Surah Al-Kahf parhna na bhoolein")
-    return
-  end
   if savedDailyReminder and prefs.getString("daily_reminded_day","") ~= todayKey then
     pcall(function() editor.putString("daily_reminded_day", todayKey).apply() end)
     showToast("Roz ki Ayat & Hadith tayyar hai")
@@ -3428,8 +3422,6 @@ local function openSettings()
     end
     reminderToggle("Daily Ayat & Hadith Reminder", function() return savedDailyReminder end,
       function(v) savedDailyReminder = v; pcall(function() editor.putBoolean("daily_reminder", v).apply() end) end)
-    reminderToggle("Friday Surah Al-Kahf Reminder", function() return savedFridayReminder end,
-      function(v) savedFridayReminder = v; pcall(function() editor.putBoolean("friday_kahf_reminder", v).apply() end) end)
     reminderToggle("Prayer Reminder (plugin khulne par)", function() return savedPrayerReminder end,
       function(v) savedPrayerReminder = v; pcall(function() editor.putBoolean("prayer_reminder", v).apply() end) end)
     local lblRemNote = TextView(ctx)
@@ -3549,7 +3541,6 @@ local function showMainMenu()
     {label = "Holy Quran", fn = openHolyQuranMenu},
     {label = "Hadith Books (Sihah-e-Sittah)", fn = openHadithSection},
     {label = "Roz ki Ayat & Hadith", fn = openDailyAyatHadith},
-    {label = "Friday Surah Al-Kahf", fn = function() fetchSurahAndOpen(18, 1, false) end},
     {label = "6 Kalimas & Namaz Guide", fn = openKalimasAndNamaz},
     {label = "99 Asma-ul-Husna", fn = openAsmaUlHusna},
     {label = "Live Prayer Times & Qibla", fn = openPrayerTimes},

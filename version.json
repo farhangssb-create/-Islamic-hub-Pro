@@ -1,5 +1,1 @@
-{
-  "version": "7.7",
-  "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.7:\n- Update cache fix, update dialog ke baad main menu band nahi hoga\n- Urdu audio/Hifz, Maghrib card, Hadith heading fix\n- Fazool headings/things removed, deep bug fixes"
-}
+{"notes":"Version 7.8:\n- Friday Surah Al-Kahf section permanently removed (Quran surah list mein Al-Kahf maujood hai)\n- Friday Kahf reminder setting removed","url":"https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua","version":"7.8"}

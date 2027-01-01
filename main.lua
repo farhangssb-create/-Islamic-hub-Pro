@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.0"
+local CURRENT_VERSION = "7.1"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -54,7 +54,7 @@ local ttsReady = false
 local isPlayingAudio = false
 local audioSessionToken = 0
 local currentSpeed = 1.0
-local autoPlayMode = "continuous"
+local autoPlayMode = "stop"
 local updateCheckedOnBoot = false
 local ttsDoneCallback = nil
 local toneGen = nil
@@ -1453,13 +1453,11 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     local btnPlay = createStyledButton("Play Tilawat & Translation", c.accent, c.btnText)
     local btnStop = createStyledButton("Stop Audio", c.bg, c.text)
     local btnSpeed = createStyledButton("Playback Speed: " .. tostring(currentSpeed) .. "x", c.bg, c.text)
-    local btnMode = createStyledButton("Auto-Play Mode: Continuous", c.bg, c.text)
     local btnJump = createStyledButton("Go to Ayat (" .. currentIndex .. "/" .. #ayahsList .. ")", c.bg, c.text)
 
     audioCard.addView(btnPlay)
     audioCard.addView(btnStop)
     audioCard.addView(btnSpeed)
-    audioCard.addView(btnMode)
     audioCard.addView(btnJump)
     body.addView(audioCard)
 
@@ -1489,13 +1487,11 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     local btnPrev = createStyledButton("Previous Ayah", c.card, c.text)
     local btnNext = createStyledButton("Next Ayah", c.accent, c.btnText)
     local btnCopy = createStyledButton("Copy Ayah (Arabic & Urdu)", c.card, c.text)
-    local btnShareWa = createStyledButton("Share on WhatsApp", c.card, c.text)
     local btnBookmark = createStyledButton("Save to Bookmarks", c.card, c.text)
 
     body.addView(btnPrev)
     body.addView(btnNext)
     body.addView(btnCopy)
-    body.addView(btnShareWa)
     body.addView(btnBookmark)
 
     if resumeMeta and resumeMeta.kind == "surah" then
@@ -1604,7 +1600,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         if session ~= audioSessionToken then return end
         showingTranslation = true
         updateView()
-        if savedUrduAudioMode == "tts" or savedTranslator ~= "ur.jalandhry" then
+        if savedUrduAudioMode == "tts" then
           audioStatus.setText("Speaking Selected Urdu Translation (TTS)...")
           speakUrduTTS(item.urdu, afterAyahDone)
         else
@@ -1671,21 +1667,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       end
     })
 
-    btnMode.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        if autoPlayMode == "continuous" then
-          autoPlayMode = "repeat"
-          btnMode.setText("Auto-Play Mode: Repeat Ayah")
-        elseif autoPlayMode == "repeat" then
-          autoPlayMode = "stop"
-          btnMode.setText("Auto-Play Mode: Stop After Ayah")
-        else
-          autoPlayMode = "continuous"
-          btnMode.setText("Auto-Play Mode: Continuous")
-        end
-      end
-    })
-
     btnJump.setOnClickListener(View.OnClickListener{
       onClick = function()
         local input = EditText(ctx)
@@ -1743,16 +1724,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         if item then
           local header = item.isBismillah and (item.surahName .. " (Bismillah)") or (item.surahName .. " (" .. item.numberInSurah .. ")")
           copyToClipboard(header .. "\n\n" .. tostring(item.arabic or "") .. "\n\n" .. tostring(item.urdu or ""))
-        end
-      end
-    })
-
-    btnShareWa.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local item = ayahsList[currentIndex]
-        if item then
-          local header = item.isBismillah and (item.surahName .. " (Bismillah)") or (item.surahName .. " (" .. item.numberInSurah .. ")")
-          shareOnWhatsApp(header .. "\n\n" .. tostring(item.arabic or "") .. "\n\n" .. tostring(item.urdu or "") .. "\n\nShared via Islamic Hub Pro")
         end
       end
     })
@@ -3596,7 +3567,7 @@ local function openSettings()
     body.addView(lblUrVoice)
 
     local voiceIds = {"mp3", "tts"}
-    local voiceNames = {"Human Voice (Jalandhry MP3 / TTS for others)", "Selected Translator Voice (Urdu TTS)"}
+    local voiceNames = {"Human Voice - Shamshad Ali Khan (only Urdu audio available)", "Selected Translator (Urdu TTS, if no human audio)"}
     local spUrVoice = Spinner(ctx)
     spUrVoice.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, voiceNames))
     for i, id in ipairs(voiceIds) do

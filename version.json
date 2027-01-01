@@ -1,5 +1,5 @@
 {
-  "version": "7.0",
+  "version": "7.1",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.0:\n- Removed Ambiya Ke Qissay and Seerah-un-Nabi sections\n- Removed top Telegram heading; added Connect With Us at the end (Telegram, WhatsApp Group, Website, YouTube, Email)\n- Qari list increased to 15 reciters and fixed audio for reciters that were not playing\n- Added more Urdu translations (Kanzul Iman, Jawadi, Najafi)\n- Bug fixes and cleaner sections"
+  "notes": "Version 7.1:\n- Ayat ke baad auto next ayat band\n- Urdu translation human voice (Shamshad Ali Khan, sirf available audio) har translator ke saath, warna TTS\n- Fazool buttons hataye, chhoti ghaltiyan theek"
 }

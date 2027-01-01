@@ -1,5 +1,5 @@
 {
-  "version": "7.3",
+  "version": "7.4",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.3:\n- Fazool Share on WhatsApp buttons saaray hataye, Copy rehta hai\n- Settings mein duplicate Telegram/WhatsApp/Email buttons hataye, Connect With Us end par hai\n- Personal WhatsApp number code se hataya\n- Dead auto-play code saaf"
+  "notes": "Version 7.4:\n- Masnoon Duain aur Custom Duain & Wazaif sections hataye\n- Islamic Months & Dates section permanently hataya\n- Daily Calendar ab upar version ke neeche daily date line mein show hota hai, alag section nahi"
 }

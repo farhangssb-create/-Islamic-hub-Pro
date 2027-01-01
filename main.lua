@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.3"
+local CURRENT_VERSION = "7.4"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -1123,180 +1123,6 @@ local function removeBookmarkAt(indexZeroBased)
   end
   pcall(function()
     editor.putString("bookmarks_json", newArr.toString()).apply()
-  end)
-end
-
--- Custom Duain & Wazaif System (v6.0)
-local function getCustomDuas()
-  local raw = prefs.getString("custom_duas_json", "[]")
-  local ok, arr = pcall(function() return JSONArray(raw) end)
-  if ok and arr then return arr end
-  return JSONArray()
-end
-
-local function saveCustomDuasArray(arr)
-  pcall(function()
-    editor.putString("custom_duas_json", arr.toString()).apply()
-  end)
-end
-
-local function openCustomDuainWazaif()
-  showOverlayDialog("Custom Duain & Wazaif", function(body, c, dlg)
-    local btnAdd = createStyledButton("+ Add New Dua / Wazifa", c.accent, c.btnText)
-    btnAdd.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local form = LinearLayout(ctx)
-        form.setOrientation(LinearLayout.VERTICAL)
-        form.setPadding(20, 12, 20, 12)
-
-        local etTitle = EditText(ctx)
-        etTitle.setHint("Title (e.g. Subah Ka Wazifa / Rizq Ki Dua)")
-        form.addView(etTitle)
-
-        local etText = EditText(ctx)
-        etText.setHint("Dua / Wazifa Text (Arabic / Urdu)")
-        etText.setMinLines(3)
-        form.addView(etText)
-
-        local aDlg = newJieshuoDialog("Add Custom Dua / Wazifa")
-        aDlg.setView(form)
-        aDlg.setPositiveButton("Save", DialogInterface.OnClickListener{
-          onClick = function()
-            local tVal = trimStr(etTitle.getText().toString())
-            local xVal = trimStr(etText.getText().toString())
-            if tVal == "" or xVal == "" then
-              showToast("Please enter both title and text")
-              return
-            end
-            local arr = getCustomDuas()
-            local obj = JSONObject()
-            obj.put("title", tVal)
-            obj.put("text", xVal)
-            arr.put(obj)
-            saveCustomDuasArray(arr)
-            showToast("Saved Custom Dua / Wazifa")
-            safeDismissDialog(dlg)
-            openCustomDuainWazaif()
-          end
-        })
-        aDlg.setNegativeButton("Cancel", nil)
-        pcall(function() aDlg.show() end)
-      end
-    })
-    body.addView(btnAdd)
-
-    local arr = getCustomDuas()
-    if arr.length() == 0 then
-      local tvEmpty = TextView(ctx)
-      tvEmpty.setText("No custom Duain or Wazaif added yet. Tap above to save your personal Duain and Wazaif.")
-      tvEmpty.setTextColor(c.subtext)
-      tvEmpty.setTextSize(16)
-      body.addView(tvEmpty)
-      return
-    end
-
-    for i = arr.length() - 1, 0, -1 do
-      local idx = i
-      local okIt, itemObj = pcall(function() return arr.getJSONObject(idx) end)
-      if okIt and itemObj then
-        local curTitle = itemObj.optString("title", "Custom Dua")
-        local curText = itemObj.optString("text", "")
-
-        local card = createCardContainer(c)
-        local tvT = TextView(ctx)
-        tvT.setText(curTitle)
-        tvT.setTextColor(c.accent)
-        tvT.setTextSize(17)
-        tvT.setTypeface(nil, Typeface.BOLD)
-        card.addView(tvT)
-
-        local tvB = TextView(ctx)
-        tvB.setText("\n" .. curText)
-        tvB.setTextColor(c.text)
-        tvB.setTextSize(savedFontSize)
-        card.addView(tvB)
-
-        local btnListen = createStyledButton("Listen (TTS)", c.accent, c.btnText)
-        btnListen.setOnClickListener(View.OnClickListener{
-          onClick = function() speakUrduTTS(curTitle .. ". " .. curText, nil) end
-        })
-        card.addView(btnListen)
-
-        local btnEdit = createStyledButton("Edit", c.bg, c.text)
-        btnEdit.setOnClickListener(View.OnClickListener{
-          onClick = function()
-            local form = LinearLayout(ctx)
-            form.setOrientation(LinearLayout.VERTICAL)
-            form.setPadding(20, 12, 20, 12)
-
-            local etTitle = EditText(ctx)
-            etTitle.setText(curTitle)
-            form.addView(etTitle)
-
-            local etText = EditText(ctx)
-            etText.setText(curText)
-            etText.setMinLines(3)
-            form.addView(etText)
-
-            local eDlg = newJieshuoDialog("Edit Custom Dua / Wazifa")
-            eDlg.setView(form)
-            eDlg.setPositiveButton("Update", DialogInterface.OnClickListener{
-              onClick = function()
-                local tVal = trimStr(etTitle.getText().toString())
-                local xVal = trimStr(etText.getText().toString())
-                if tVal == "" or xVal == "" then
-                  showToast("Title and text cannot be empty")
-                  return
-                end
-                local updated = JSONObject()
-                updated.put("title", tVal)
-                updated.put("text", xVal)
-                pcall(function() arr.put(idx, updated) end)
-                saveCustomDuasArray(arr)
-                showToast("Updated")
-                safeDismissDialog(dlg)
-                openCustomDuainWazaif()
-              end
-            })
-            eDlg.setNegativeButton("Cancel", nil)
-            pcall(function() eDlg.show() end)
-          end
-        })
-        card.addView(btnEdit)
-
-        local btnCopy = createStyledButton("Copy", c.bg, c.text)
-        btnCopy.setOnClickListener(View.OnClickListener{
-          onClick = function() copyToClipboard(curTitle .. "\n\n" .. curText) end
-        })
-        card.addView(btnCopy)
-
-
-        local btnBm = createStyledButton("Save to Bookmarks", c.bg, c.text)
-        btnBm.setOnClickListener(View.OnClickListener{
-          onClick = function() saveBookmark(curTitle, curText, "Custom") end
-        })
-        card.addView(btnBm)
-
-        local btnDel = createStyledButton("Delete", c.bg, c.text)
-        btnDel.setOnClickListener(View.OnClickListener{
-          onClick = function()
-            local newArr = JSONArray()
-            for j = 0, arr.length() - 1 do
-              if j ~= idx then
-                pcall(function() newArr.put(arr.getJSONObject(j)) end)
-              end
-            end
-            saveCustomDuasArray(newArr)
-            showToast("Deleted")
-            safeDismissDialog(dlg)
-            openCustomDuainWazaif()
-          end
-        })
-        card.addView(btnDel)
-
-        body.addView(card)
-      end
-    end
   end)
 end
 
@@ -2468,109 +2294,6 @@ local function openKalimasAndNamaz()
   end)
 end
 
-local function openMasnoonDuain()
-  local duas = {
-    {title = "Subah Uthne Ki Dua", ar = "اَلْحَمْدُ لِلّٰهِ الَّذِيْ أَحْيَانَا بَعْدَ مَا أَمَاتَنَا وَإِلَيْهِ النُّشُوْرُ", ur = "تمام تعریفیں اللہ کے لیے ہیں جس نے ہمیں موت (نیند) کے بعد زندہ کیا اور اسی کی طرف لوٹ کر جانا ہے۔"},
-    {title = "Sone Se Pehle Ki Dua", ar = "اَللّٰهُمَّ بِاسْمِكَ أَمُوْتُ وَأَحْيَا", ur = "اے اللہ! میں تیرے ہی نام کے ساتھ مرتا ہوں (سوتا ہوں) اور زندہ ہوتا ہوں (جاگتا ہوں)۔"},
-    {title = "Khana Khane Se Pehle Ki Dua", ar = "بِسْمِ اللهِ وَعَلَى بَرَكَةِ اللهِ", ur = "اللہ کے نام سے اور اللہ کی برکت پر (کھانا شروع کرتا ہوں)۔"},
-    {title = "Khana Khane Ke Baad Ki Dua", ar = "اَلْحَمْدُ لِلّٰهِ الَّذِيْ أَطْعَمَنَا وَسَقَانَا وَجَعَلَنَا مُسْلِمِيْنَ", ur = "تمام تعریفیں اللہ کے لیے ہیں جس نے ہمیں کھلایا اور پلایا اور ہمیں مسلمان بنایا۔"},
-    {title = "Ghar Se Nikalne Ki Dua", ar = "بِسْمِ اللهِ تَوَكَّلْتُ عَلَى اللهِ وَلَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللهِ", ur = "اللہ کے نام سے، میں نے اللہ پر بھروسہ کیا، اور گناہوں سے بچنے اور نیکی کرنے کی طاقت صرف اللہ ہی کی مدد سے ہے۔"},
-    {title = "Masjid Mein Dakhil Hone Ki Dua", ar = "اَللّٰهُمَّ افْتَحْ لِيْ أَبْوَابَ رَحْمَتِكَ", ur = "اے اللہ! میرے لیے اپنی رحمت کے دروازے کھول دے۔"},
-    {title = "Masjid Se Nikalne Ki Dua", ar = "اَللّٰهُمَّ إِنِّيْ أَسْأَلُكَ مِنْ فَضْلِكَ", ur = "اے اللہ! بے شک میں تجھ سے تیرا فضل مانگتا ہوں۔"},
-    {title = "Safar Ki Dua", ar = "سُبْحَانَ الَّذِيْ سَخَّرَ لَنَا هٰذَا وَمَا كُنَّا لَهُ مُقْرِنِيْنَ وَإِنَّا إِلَى رَبِّنَا لَمُنْقَلِبُوْنَ", ur = "پاک ہے وہ ذات جس نے اس سواری کو ہمارے بس میں کر دیا حالانکہ ہم اسے قابو کرنے والے نہ تھے، اور بے شک ہم اپنے رب کی طرف لوٹنے والے ہیں۔"},
-    {title = "Ilm Mein Izafe Ki Dua", ar = "رَبِّ زِدْنِيْ عِلْمًا", ur = "اے میرے رب! میرے علم میں اضافہ فرما۔"},
-    {title = "Waldain Ke Liye Dua", ar = "رَبِّ ارْحَمْهُمَا كَمَا رَبَّيَانِيْ صَغِيْرًا", ur = "اے میرے رب! ان دونوں (ماں باپ) پر رحم فرما جیسا کہ انہوں نے بچپن میں میری پرورش کی۔"}
-  }
-
-  local function openSingleDua(idx)
-    local d = duas[idx]
-    if not d then return end
-    pcall(function() editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply() end)
-    showOverlayDialog(d.title, function(body, c)
-      local card = createCardContainer(c)
-      local tvB = TextView(ctx)
-      tvB.setText(tostring(d.ar or "") .. "\n\n" .. tostring(d.ur or ""))
-      tvB.setTextColor(c.text)
-      tvB.setTextSize(savedFontSize + 1)
-      card.addView(tvB)
-      body.addView(card)
-
-      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
-      btnListen.setOnClickListener(View.OnClickListener{
-        onClick = function() speakArabicThenUrdu(d.ar, d.ur, nil) end
-      })
-      body.addView(btnListen)
-
-      local btnStop = createStyledButton("Stop Voice", c.card, c.text)
-      btnStop.setOnClickListener(View.OnClickListener{
-        onClick = function() stopAllAudio() end
-      })
-      body.addView(btnStop)
-
-
-      local btnBm = createStyledButton("Bookmark Dua", c.card, c.text)
-      btnBm.setOnClickListener(View.OnClickListener{
-        onClick = function() saveBookmark(d.title, tostring(d.ar or "") .. "\n\n" .. tostring(d.ur or ""), "Dua") end
-      })
-      body.addView(btnBm)
-    end)
-  end
-
-  showOverlayDialog("Masnoon Duain", function(body, c)
-    local dResIdx = prefs.getInt("dua_resume_idx", 0)
-    local dResLabel = prefs.getString("dua_resume_label", "")
-    if dResIdx > 0 and dResLabel ~= "" then
-      local btnRes = createStyledButton("Resume: " .. dResLabel, c.accent, c.btnText)
-      btnRes.setOnClickListener(View.OnClickListener{
-        onClick = function() openSingleDua(dResIdx) end
-      })
-      body.addView(btnRes)
-    end
-
-    for idx, d in ipairs(duas) do
-      local card = createCardContainer(c)
-      local tvT = TextView(ctx)
-      tvT.setText(d.title)
-      tvT.setTextColor(c.accent)
-      tvT.setTextSize(17)
-      tvT.setTypeface(nil, Typeface.BOLD)
-      card.addView(tvT)
-
-      local tvB = TextView(ctx)
-      tvB.setText("\n" .. tostring(d.ar or "") .. "\n\n" .. tostring(d.ur or ""))
-      tvB.setTextColor(c.text)
-      tvB.setTextSize(savedFontSize)
-      card.addView(tvB)
-
-      local btnListen = createStyledButton("Listen (Arabic & Urdu)", c.accent, c.btnText)
-      btnListen.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          pcall(function() editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply() end)
-          speakArabicThenUrdu(d.ar, d.ur, nil)
-        end
-      })
-      card.addView(btnListen)
-
-      local btnOpenDua = createStyledButton("Open & Mark Last Read", c.bg, c.text)
-      btnOpenDua.setOnClickListener(View.OnClickListener{
-        onClick = function() openSingleDua(idx) end
-      })
-      card.addView(btnOpenDua)
-
-
-      local btnBm = createStyledButton("Bookmark Dua", c.bg, c.text)
-      btnBm.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          pcall(function() editor.putInt("dua_resume_idx", idx).putString("dua_resume_label", d.title).apply() end)
-          saveBookmark(d.title, tostring(d.ar or "") .. "\n\n" .. tostring(d.ur or ""), "Dua")
-        end
-      })
-      card.addView(btnBm)
-      body.addView(card)
-    end
-  end)
-end
-
 local function openAsmaUlHusna()
   local names = {
     {ar = "الرَّحْمٰنُ", ur = "1. نہایت مہربان"}, {ar = "الرَّحِيْمُ", ur = "2. بے حد رحم والا"}, {ar = "الْمَلِكُ", ur = "3. حقیقی بادشاہ"},
@@ -2622,44 +2345,6 @@ local function openAsmaUlHusna()
         onClick = function() speakArabicThenUrdu(item.ar, cleanMeaning, nil) end
       })
       card.addView(btnListen)
-
-
-      body.addView(card)
-    end
-  end)
-end
-
-local function openIslamicCalendarGuide()
-  local months = {
-    {title = "1. Muharram (مُحَرَّم)", desc = "Islami saal ka pehla aur hurmat wala mahina. 10 Muharram ko Youm-e-Ashura hota hai jis din roza rakhne ki bari fazilat hai."},
-    {title = "2. Safar (صَفَر)", desc = "Islami saal ka doosra mahina. Islam mein is mahine ke bare mein kisi bhi tarah ki bad-shaguni ki koi haqeeqat nahi."},
-    {title = "3. Rabi-ul-Awwal (رَبِیْعُ الْاَوَّل)", desc = "Islami saal ka teesra mahina, jis mein Khatam-un-Nabiyyin Hazrat Muhammad Mustafa (Sallallahu Alaihi Wasallam) ki wiladat aur hijrat ke aham waqiat pesh aaye."},
-    {title = "4. Rabi-us-Sani (رَبِیْعُ الثَّانِی)", desc = "Islami saal ka chautha mahina."},
-    {title = "5. Jumada-ul-Ula (جُمَادَى الْاُوْلٰى)", desc = "Islami saal ka paanchwan mahina."},
-    {title = "6. Jumada-us-Saniya (جُمَادَى الثَّانِیَة)", desc = "Islami saal ka chhata mahina."},
-    {title = "7. Rajab (رَجَب)", desc = "Hurmat wale char mahinon mein se ek aham mahina. Is mahine mein Waqia-e-Mairaj pesh aaya."},
-    {title = "8. Sha'ban (شَعْبَان)", desc = "Ramzan se pehle ka mahina. 15 Sha'ban ki raat (Shab-e-Barat) ko Allah Ta'ala ki taraf se maghfirat aur rehmat ka khaas nuzool hota hai."},
-    {title = "9. Ramadan (رَمَضَان)", desc = "Quran-e-Majeed ke nuzool aur farz rozon ka babarkat mahina. Is ke aakhri ashray ki taaq raaton mein Laylat-ul-Qadr hai jo hazar mahinon se behtar hai."},
-    {title = "10. Shawwal (شَوَّال)", desc = "1 Shawwal ko Eid-ul-Fitr manayi jaati hai. Is mahine mein 6 nafli roze rakhne par poore saal ke rozon ka sawab milta hai."},
-    {title = "11. Dhul-Qa'dah (ذُو الْقَعْدَة)", desc = "Hurmat wale mahinon mein se ek mahina aur Hajj ke mahinon ka aaghaz."},
-    {title = "12. Dhul-Hijjah (ذُو الْحِجَّة)", desc = "Hajj aur Qurbani ka mahina. 9 Dhul-Hijjah ko Youm-e-Arafah aur 10 Dhul-Hijjah ko Eid-ul-Adha manayi jaati hai."}
-  }
-
-  showOverlayDialog("Islamic Months & Dates", function(body, c)
-    for _, m in ipairs(months) do
-      local card = createCardContainer(c)
-      local tvT = TextView(ctx)
-      tvT.setText(m.title)
-      tvT.setTextColor(c.accent)
-      tvT.setTextSize(17)
-      tvT.setTypeface(nil, Typeface.BOLD)
-      card.addView(tvT)
-
-      local tvD = TextView(ctx)
-      tvD.setText("\n" .. m.desc)
-      tvD.setTextColor(c.text)
-      tvD.setTextSize(savedFontSize)
-      card.addView(tvD)
 
 
       body.addView(card)
@@ -3807,6 +3492,15 @@ local function openConnectWithUs()
   end)
 end
 
+local function getDailyCalendarLine()
+  local ok, line = pcall(function()
+    local sdf = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US)
+    return "Daily Calendar: " .. tostring(sdf.format(Date()))
+  end)
+  if ok and line and line ~= "" then return line end
+  return "Daily Calendar"
+end
+
 local function showMainMenu()
   local c = getColors()
   local dlg = newJieshuoDialog(APP_NAME .. " v" .. CURRENT_VERSION)
@@ -3815,6 +3509,16 @@ local function showMainMenu()
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
   root.setPadding(28, 28, 28, 28)
+
+  local dailyTv = TextView(ctx)
+  dailyTv.setText(getDailyCalendarLine())
+  dailyTv.setTextColor(c.accent)
+  dailyTv.setTextSize(16)
+  dailyTv.setTypeface(nil, Typeface.BOLD)
+  dailyTv.setPadding(4, 4, 4, 16)
+  dailyTv.setFocusable(true)
+  dailyTv.setContentDescription(getDailyCalendarLine())
+  root.addView(dailyTv)
 
   local scroll = ScrollView(ctx)
   local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
@@ -3829,10 +3533,7 @@ local function showMainMenu()
     {label = "Roz ki Ayat & Hadith", fn = openDailyAyatHadith},
     {label = "Friday Surah Al-Kahf", fn = function() fetchSurahAndOpen(18, 1, false) end},
     {label = "6 Kalimas & Namaz Guide", fn = openKalimasAndNamaz},
-    {label = "Masnoon Duain", fn = openMasnoonDuain},
-    {label = "Custom Duain & Wazaif", fn = openCustomDuainWazaif},
     {label = "99 Asma-ul-Husna", fn = openAsmaUlHusna},
-    {label = "Islamic Months & Dates", fn = openIslamicCalendarGuide},
     {label = "Live Prayer Times & Qibla", fn = openPrayerTimes},
     {label = "Zakat Calculator", fn = openZakatCalculator},
     {label = "Digital Tasbeeh Counter", fn = openDigitalTasbeeh},

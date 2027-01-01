@@ -1,5 +1,5 @@
 {
-  "version": "7.4",
+  "version": "7.6",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.4:\n- Masnoon Duain aur Custom Duain & Wazaif sections hataye\n- Islamic Months & Dates section permanently hataya\n- Daily Calendar ab upar version ke neeche daily date line mein show hota hai, alag section nahi"
+  "notes": "Version 7.6:\n- Update cache fix: update foran milega\n- Urdu translation audio aur Hifz Repeat bug fix\n- Maghrib card, Hadith number heading fix\n- Fazool headings/things removed, bookmark duplicate band\n- Tasbeeh totals, prayer cache date, Settings grouping fix"
 }

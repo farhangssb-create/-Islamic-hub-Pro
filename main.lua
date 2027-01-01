@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.4"
+local CURRENT_VERSION = "7.6"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -273,6 +273,9 @@ local function httpGet(urlStr, callback)
           conn.setConnectTimeout(15000)
           conn.setReadTimeout(20000)
           conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) IslamicHubPro/" .. CURRENT_VERSION)
+          pcall(function() conn.setUseCaches(false) end)
+          conn.setRequestProperty("Cache-Control", "no-cache, no-store")
+          conn.setRequestProperty("Pragma", "no-cache")
           local code = conn.getResponseCode()
           local stream = nil
           if code >= 200 and code < 300 then
@@ -639,10 +642,11 @@ local function speakWithLocale(text, langCode, countryCode, onComplete)
       ttsEngine.speak(tostring(text or ""), TextToSpeech.QUEUE_FLUSH, map)
     end)
   end)
+  return session
 end
 
 local function speakUrduTTS(text, onComplete)
-  speakWithLocale(text, "ur", "PK", onComplete)
+  return speakWithLocale(text, "ur", "PK", onComplete)
 end
 
 local function speakArabicThenUrdu(arabicText, urduText, onAllDone)
@@ -650,7 +654,7 @@ local function speakArabicThenUrdu(arabicText, urduText, onAllDone)
   local ur = trimStr(urduText)
   if ar ~= "" and ur ~= "" then
     speakWithLocale(ar, "ar", "SA", function()
-      local session = audioSessionToken
+      local session = nil
       pcall(function()
         Handler(Looper.getMainLooper()).postDelayed(Runnable{
           run = function()
@@ -748,6 +752,7 @@ local function playAudioUrl(urlStr, onComplete, onError)
       end
     }).start()
   end)
+  return session
 end
 
 -- Smart Jieshuo Plugin Path Detection
@@ -1017,8 +1022,9 @@ local function showUpdateDialog(remoteVersion, downloadUrl, releaseNotes, parent
       onClick = function()
         btnUpdate.setEnabled(false)
         btnUpdate.setText("Downloading...")
-        httpGet(downloadUrl, function(codeData, err)
-          if codeData and #tostring(codeData) > 200 then
+        local dlSep = downloadUrl:find("?", 1, true) and "&" or "?"
+        httpGet(downloadUrl .. dlSep .. "t=" .. tostring(System.currentTimeMillis()), function(codeData, err)
+          if codeData and #tostring(codeData) > 200 and tostring(codeData):find('CURRENT_VERSION = "' .. tostring(remoteVersion) .. '"', 1, true) then
             local targetPath = findScriptFilePath()
             if targetPath then
               local wrote = pcall(function()
@@ -1100,6 +1106,12 @@ end
 
 local function saveBookmark(title, content, category)
   local arr = getBookmarks()
+  for i = 0, arr.length() - 1 do
+    local o = arr.optJSONObject(i)
+    if o and o.optString("title","") == tostring(title or "") and o.optString("content","") == tostring(content or "") then
+      showToast("Already in Bookmarks"); return
+    end
+  end
   local obj = JSONObject()
   obj.put("title", tostring(title or ""))
   obj.put("content", tostring(content or ""))
@@ -1281,9 +1293,6 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     card.addView(btnSwipeLang)
 
     local btnTafseer = createStyledButton("View Tafseer", c.accent, c.btnText)
-    if savedPlaybackMode ~= "ar_ur_tafseer" then
-      btnTafseer.setVisibility(View.GONE)
-    end
     card.addView(btnTafseer)
     body.addView(card)
 
@@ -1332,11 +1341,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         btnTafseer.setVisibility(View.GONE)
       else
         tvMeta.setText(item.surahName .. " | Ayah " .. tostring(item.numberInSurah) .. " (Global #" .. tostring(item.number) .. ")")
-        if savedPlaybackMode == "ar_ur_tafseer" then
-          btnTafseer.setVisibility(View.VISIBLE)
-        else
-          btnTafseer.setVisibility(View.GONE)
-        end
+        btnTafseer.setVisibility(View.VISIBLE)
       end
 
       if showingTranslation then
@@ -1388,25 +1393,25 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       end
 
       if savedPlaybackMode == "ar" then
-        playAudioUrl(arUrl, afterAyahDone, function()
+        session = playAudioUrl(arUrl, afterAyahDone, function()
           if session == audioSessionToken then audioStatus.setText("Audio stream error") end
         end)
         return
       end
 
-      playAudioUrl(arUrl, function()
+      session = playAudioUrl(arUrl, function()
         if session ~= audioSessionToken then return end
         showingTranslation = true
         updateView()
         if savedUrduAudioMode == "tts" then
           audioStatus.setText("Speaking Selected Urdu Translation (TTS)...")
-          speakUrduTTS(item.urdu, afterAyahDone)
+          session = speakUrduTTS(item.urdu, afterAyahDone)
         else
           audioStatus.setText("Playing Urdu Translation (Human Voice)...")
           local urUrl = "https://cdn.islamic.network/quran/audio/64/ur.khan/" .. tostring(item.number) .. ".mp3"
-          playAudioUrl(urUrl, afterAyahDone, function()
+          session = playAudioUrl(urUrl, afterAyahDone, function()
             if session == audioSessionToken then
-              speakUrduTTS(item.urdu, afterAyahDone)
+              session = speakUrduTTS(item.urdu, afterAyahDone)
             end
           end)
         end
@@ -1451,9 +1456,8 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         pcall(function() editor.putInt("sleep_timer_min", nxt).apply() end)
         btnSleep.setText("Audio Sleep Timer: " .. (nxt > 0 and (tostring(nxt) .. " min") or "OFF"))
         if nxt > 0 then
-          local tok = audioSessionToken
           Handler(Looper.getMainLooper()).postDelayed(Runnable{run=function()
-            if tok == audioSessionToken and savedSleepTimerMin == nxt then
+            if savedSleepTimerMin == nxt then
               stopAllAudio(); audioStatus.setText("Sleep Timer: Audio band ho gaya")
             end
           end}, nxt * 60000)
@@ -1797,7 +1801,7 @@ local function openHolyQuranMenu()
     body.addView(btnOpenPara)
 
     local lblSearch = TextView(ctx)
-    lblSearch.setText("\nSearch in Quran (English / Arabic):")
+    lblSearch.setText("\nSearch in Quran (English keyword):")
     lblSearch.setTextColor(c.text)
     body.addView(lblSearch)
 
@@ -1875,6 +1879,10 @@ local function openHadithSection()
     local b = books[bookIdx]
     if not b then return end
     showOverlayDialog(b.name .. " - Hadith #" .. tostring(hNum), function(hBody, hc)
+      local tvHeadingH = TextView(ctx)
+      tvHeadingH.setText(b.name .. " - Hadith #" .. tostring(hNum))
+      tvHeadingH.setTextSize(17); tvHeadingH.setTextColor(hc.accent)
+      hBody.addView(tvHeadingH)
       local tvArabic = TextView(ctx)
       tvArabic.setText("Loading Arabic & Urdu Hadith...")
       tvArabic.setTextSize(savedFontSize + 1)
@@ -1921,6 +1929,7 @@ local function openHadithSection()
       end
 
       local function fetchSingle(num)
+        tvHeadingH.setText(b.name .. " - Hadith #" .. tostring(num))
         btnRetry.setVisibility(View.GONE)
         btnNextAvail.setVisibility(View.GONE)
         tvArabic.setText("Loading Hadith #" .. tostring(num) .. "...")
@@ -1956,6 +1965,7 @@ local function openHadithSection()
               tvUrdu.setText("Urdu Translation:\n" .. currentUrduText)
             else
               tvUrdu.setText("Urdu Translation: Is number ka Urdu tarjuma is edition mein dastiyab nahi hai.")
+              btnRetry.setVisibility(View.VISIBLE)
               if currentH < b.count then
                 btnNextAvail.setVisibility(View.VISIBLE)
               end
@@ -2551,7 +2561,7 @@ local function openPrayerTimes()
         addSwipeCard("Zawal Time (Makrooh)", zawalStart .. " to " .. zawalEnd, false)
         addSwipeCard("Dhuhr", dhuhrRaw, false)
         addSwipeCard(asrLabel, t.optString("Asr", "--:--"), false)
-        addSwipeCard("Sunset", t.optString("Sunset", "--:--"), false)
+        addSwipeCard("Maghrib", iftarVal, false)
         addSwipeCard("Isha", t.optString("Isha", "--:--"), false)
         addSwipeCard("Qibla Direction", qiblaStr, false)
 
@@ -2579,7 +2589,7 @@ local function openPrayerTimes()
       local cachedRaw = prefs.getString("cached_timings_json", "")
       local cachedCity = prefs.getString("cached_timings_city", savedCity)
       local cachedCountry = prefs.getString("cached_timings_country", savedCountry)
-      if cachedRaw ~= "" then
+      if cachedRaw ~= "" and prefs.getString("cached_timings_date", "") == os.date("%Y-%m-%d") then
         local okC, jsonC = pcall(function() return JSONObject(cachedRaw) end)
         if okC and jsonC and jsonC.has("data") then
           renderTimingsData(jsonC, cachedCity, cachedCountry, savedLat, savedLon, true)
@@ -2592,7 +2602,8 @@ local function openPrayerTimes()
     local function saveOfflineCache(rawStr, cLabel, coLabel)
       if rawStr and tostring(rawStr) ~= "" then
         pcall(function()
-          editor.putString("cached_timings_json", tostring(rawStr))
+          editor.putString("cached_timings_date", os.date("%Y-%m-%d"))
+            .putString("cached_timings_json", tostring(rawStr))
             .putString("cached_timings_city", tostring(cLabel))
             .putString("cached_timings_country", tostring(coLabel))
             .apply()
@@ -2864,7 +2875,7 @@ local function openDigitalTasbeeh()
 
       refreshUI()
 
-      local reached = (tgt > 0 and cnt == tgt)
+      local reached = (tgt > 0 and cnt >= tgt and (cnt - 1) < tgt)
       pcall(function()
         local vib = ctx.getSystemService(Context.VIBRATOR_SERVICE)
         if vib then
@@ -3062,7 +3073,15 @@ local function openDigitalTasbeeh()
     local btnReset = createStyledButton("Reset Current Zikr Count", c.card, c.text)
     btnReset.setOnClickListener(View.OnClickListener{
       onClick = function()
+        local oldCnt = getCountFor(activeZikr)
         setCountFor(activeZikr, 0)
+        if oldCnt > 0 then
+          local tKey = getTodayKey()
+          local todayTotal = math.max(0, prefs.getInt(tKey, 0) - oldCnt)
+          local lifetimeTotal = math.max(0, prefs.getInt("tasbeeh_lifetime_total", 0) - oldCnt)
+          pcall(function() editor.putInt(tKey, todayTotal).putInt("tasbeeh_lifetime_total", lifetimeTotal).apply() end)
+          recordHistoryIncrement(-oldCnt)
+        end
         refreshUI()
         showToast(activeZikr .. " count reset to 0")
       end
@@ -3315,7 +3334,7 @@ local function openSettings()
     body.addView(lblUrVoice)
 
     local voiceIds = {"mp3", "tts"}
-    local voiceNames = {"Human Voice - Shamshad Ali Khan (only Urdu audio available)", "Selected Translator (Urdu TTS, if no human audio)"}
+    local voiceNames = {"Human Voice - Shamshad Ali Khan (only Urdu audio available)", "Selected Translator (Urdu TTS)"}
     local spUrVoice = Spinner(ctx)
     spUrVoice.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, voiceNames))
     for i, id in ipairs(voiceIds) do
@@ -3350,7 +3369,7 @@ local function openSettings()
     local modeNames = {
       "Arabic Tilawat Only",
       "Arabic Tilawat + Urdu Translation",
-      "Arabic Tilawat + Urdu Translation + Tafseer"
+      "Arabic Tilawat + Urdu Translation (Tafseer button reader mein hai)"
     }
     local spMode = Spinner(ctx)
     spMode.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, modeNames))
@@ -3416,7 +3435,6 @@ local function openSettings()
     local lblRemNote = TextView(ctx)
     lblRemNote.setText("Note: Plugin background mein notification nahi bhej sakta, reminder plugin khulne par aata hai.")
     lblRemNote.setTextColor(c.subtext); body.addView(lblRemNote)
-    sectionHead("About")
     local btnSave = createStyledButton("Save Settings", c.accent, c.btnText)
     btnSave.setOnClickListener(View.OnClickListener{
       onClick = function()
@@ -3442,7 +3460,7 @@ local function openSettings()
       end
     })
     body.addView(btnSave)
-
+    sectionHead("About")
     local devCard = createCardContainer(c)
     local devTv = TextView(ctx)
     devTv.setText("Developed by Hafiz Muhammad Farhan\nVersion " .. CURRENT_VERSION)

@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.1"
+local CURRENT_VERSION = "7.2"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -44,6 +44,11 @@ local savedCity = prefs.getString("city", "Rajanpur")
 local savedCountry = prefs.getString("country", "Pakistan")
 local savedAsrSchool = prefs.getInt("asr_school", 1)
 local savedAutoLocation = prefs.getBoolean("auto_location", true)
+local savedHifzRepeat = prefs.getInt("hifz_repeat", 1)
+local savedSleepTimerMin = prefs.getInt("sleep_timer_min", 0)
+local savedDailyReminder = prefs.getBoolean("daily_reminder", true)
+local savedFridayReminder = prefs.getBoolean("friday_kahf_reminder", true)
+local savedPrayerReminder = prefs.getBoolean("prayer_reminder", true)
 local savedLat = tonumber(prefs.getString("last_lat", "")) or nil
 local savedLon = tonumber(prefs.getString("last_lon", "")) or nil
 
@@ -1454,11 +1459,16 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
     local btnStop = createStyledButton("Stop Audio", c.bg, c.text)
     local btnSpeed = createStyledButton("Playback Speed: " .. tostring(currentSpeed) .. "x", c.bg, c.text)
     local btnJump = createStyledButton("Go to Ayat (" .. currentIndex .. "/" .. #ayahsList .. ")", c.bg, c.text)
+    local hifzLeft = 0
+    local btnHifz = createStyledButton("Hifz Repeat: " .. (savedHifzRepeat > 1 and (tostring(savedHifzRepeat) .. " times") or "OFF"), c.bg, c.text)
+    local btnSleep = createStyledButton("Audio Sleep Timer: " .. (savedSleepTimerMin > 0 and (tostring(savedSleepTimerMin) .. " min") or "OFF"), c.bg, c.text)
 
     audioCard.addView(btnPlay)
     audioCard.addView(btnStop)
     audioCard.addView(btnSpeed)
     audioCard.addView(btnJump)
+    audioCard.addView(btnHifz)
+    audioCard.addView(btnSleep)
     body.addView(audioCard)
 
     local card = createCardContainer(c)
@@ -1575,7 +1585,11 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
 
       local function afterAyahDone()
         if session ~= audioSessionToken then return end
-        if autoPlayMode == "repeat" then
+        if hifzLeft > 1 then
+          hifzLeft = hifzLeft - 1
+          audioStatus.setText("Hifz Repeat baqi: " .. tostring(hifzLeft))
+          playCurrentAyah()
+        elseif autoPlayMode == "repeat" then
           playCurrentAyah()
         elseif autoPlayMode == "continuous" then
           if currentIndex < #ayahsList then
@@ -1634,8 +1648,37 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       end
     })
 
+    btnHifz.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local opts = {1, 3, 5, 10}
+        local nxt = 3
+        for i, v in ipairs(opts) do if v == savedHifzRepeat then nxt = opts[(i % #opts) + 1] end end
+        savedHifzRepeat = nxt
+        pcall(function() editor.putInt("hifz_repeat", nxt).apply() end)
+        btnHifz.setText("Hifz Repeat: " .. (nxt > 1 and (tostring(nxt) .. " times") or "OFF"))
+      end
+    })
+    btnSleep.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local opts = {0, 5, 10, 15, 30}
+        local nxt = 5
+        for i, v in ipairs(opts) do if v == savedSleepTimerMin then nxt = opts[(i % #opts) + 1] end end
+        savedSleepTimerMin = nxt
+        pcall(function() editor.putInt("sleep_timer_min", nxt).apply() end)
+        btnSleep.setText("Audio Sleep Timer: " .. (nxt > 0 and (tostring(nxt) .. " min") or "OFF"))
+        if nxt > 0 then
+          local tok = audioSessionToken
+          Handler(Looper.getMainLooper()).postDelayed(Runnable{run=function()
+            if tok == audioSessionToken and savedSleepTimerMin == nxt then
+              stopAllAudio(); audioStatus.setText("Sleep Timer: Audio band ho gaya")
+            end
+          end}, nxt * 60000)
+          showToast("Sleep Timer " .. tostring(nxt) .. " minute par lag gaya")
+        end
+      end
+    })
     btnPlay.setOnClickListener(View.OnClickListener{
-      onClick = function() playCurrentAyah() end
+      onClick = function() hifzLeft = savedHifzRepeat; playCurrentAyah() end
     })
 
     btnStop.setOnClickListener(View.OnClickListener{
@@ -2887,6 +2930,26 @@ local function openPrayerTimes()
 
         addSwipeCard("Countdown", nextCountdownStr .. (fromCache and " [Offline Cache]" or ""), true)
         addSwipeCard("Sehri (Imsak) & Iftar (Maghrib)", "Sehri: " .. sehriVal .. "  |  Iftar: " .. iftarVal, true)
+        local hMonthNum = 0
+        if hijri then local hm = hijri.optJSONObject("month"); if hm then hMonthNum = hm.optInt("number", 0) end end
+        if hMonthNum == 9 then
+          local calNow = Calendar.getInstance()
+          local nowM = calNow.get(Calendar.HOUR_OF_DAY) * 60 + calNow.get(Calendar.MINUTE)
+          local function minsTo(raw)
+            local hh, mm = tostring(raw):match("(%d+):(%d+)")
+            if not hh then return nil end
+            local d = (tonumber(hh) * 60 + tonumber(mm)) - nowM
+            if d < 0 then d = d + 1440 end
+            return d
+          end
+          local toSehri, toIftar = minsTo(sehriVal), minsTo(iftarVal)
+          local ramTxt = "Ramadan Mubarak!"
+          if toIftar and toSehri then
+            if toIftar < toSehri then ramTxt = ramTxt .. " Iftar mein " .. tostring(math.floor(toIftar/60)) .. " ghante " .. tostring(toIftar%60) .. " minute baqi"
+            else ramTxt = ramTxt .. " Sehri mein " .. tostring(math.floor(toSehri/60)) .. " ghante " .. tostring(toSehri%60) .. " minute baqi" end
+          end
+          addSwipeCard("Ramadan Countdown", ramTxt, true)
+        end
         addSwipeCard("Location", cityLabel .. ", " .. countryLabel, false)
         if hijriStr ~= "" then
           addSwipeCard("Hijri Date", hijriStr, false)
@@ -3525,8 +3588,110 @@ local function openBookmarksMenu()
   end)
 end
 
+
+-- Daily Ayat & Hadith, reminders (in-plugin, honest: plugin khulne par)
+local function dayOfYearNow()
+  local cal = Calendar.getInstance()
+  return cal.get(Calendar.DAY_OF_YEAR), cal.get(Calendar.YEAR), cal.get(Calendar.DAY_OF_WEEK)
+end
+
+local function openDailyAyatHadith()
+  local doy, yr = dayOfYearNow()
+  local ayatNum = ((doy * 37 + yr) % 6236) + 1
+  local hadithNum = ((doy * 53 + yr) % 7000) + 1
+  showOverlayDialog("Roz ki Ayat & Hadith", function(body, c)
+    local tvA = TextView(ctx)
+    tvA.setText("Roz ki Ayat load ho rahi hai...")
+    tvA.setTextColor(c.text); tvA.setTextSize(savedFontSize)
+    body.addView(tvA)
+    local tvH = TextView(ctx)
+    tvH.setText("\nRoz ki Hadith load ho rahi hai...")
+    tvH.setTextColor(c.text); tvH.setTextSize(savedFontSize)
+    body.addView(tvH)
+    local ayatText, hadithText = "", ""
+    local btnListen = createStyledButton("Listen Daily Ayat & Hadith", c.accent, c.btnText)
+    btnListen.setOnClickListener(View.OnClickListener{onClick=function()
+      if ayatText ~= "" then speakUrduTTS(ayatText, function() if hadithText ~= "" then speakUrduTTS(hadithText, nil) end end)
+      elseif hadithText ~= "" then speakUrduTTS(hadithText, nil) end
+    end})
+    body.addView(btnListen)
+    local btnCopy = createStyledButton("Copy Daily Ayat & Hadith", c.card, c.text)
+    btnCopy.setOnClickListener(View.OnClickListener{onClick=function()
+      copyToClipboard(trimStr(ayatText .. "\n\n" .. hadithText), "Daily Ayat & Hadith")
+    end})
+    body.addView(btnCopy)
+    httpGet("https://api.alquran.cloud/v1/ayah/" .. tostring(ayatNum) .. "/editions/quran-uthmani," .. savedTranslator, function(res)
+      local ok, json = pcall(function() return JSONObject(res) end)
+      if ok and json and json.has("data") then
+        local arr = json.getJSONArray("data")
+        local ar = arr.getJSONObject(0); local ur = arr.getJSONObject(1)
+        local sObj = ar.getJSONObject("surah")
+        local sNum = sObj.optInt("number", 1)
+        ayatText = "Roz ki Ayat\n" .. (SURAH_NAMES[sNum] or "") .. " - Ayah " .. tostring(ar.optInt("numberInSurah", 1)) .. "\n\n" .. ar.optString("text","") .. "\n\n" .. ur.optString("text","")
+        tvA.setText(ayatText)
+      else tvA.setText("Roz ki Ayat load nahi hui, internet check karein.") end
+    end)
+    httpGet("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/urd-bukhari/" .. tostring(hadithNum) .. ".json", function(res)
+      local ok, json = pcall(function() return JSONObject(res) end)
+      local txt = ""
+      if ok and json and json.has("hadiths") then
+        local arr = json.optJSONArray("hadiths")
+        if arr and arr.length() > 0 then txt = trimStr(arr.optJSONObject(0).optString("text","")) end
+      end
+      if txt ~= "" then
+        hadithText = "Roz ki Hadith\nSahih al-Bukhari #" .. tostring(hadithNum) .. "\n\n" .. txt
+        tvH.setText("\n" .. hadithText)
+      else tvH.setText("\nRoz ki Hadith load nahi hui, internet check karein.") end
+    end)
+  end)
+end
+
+local function checkInPluginReminders()
+  local doy, yr, dow = dayOfYearNow()
+  local todayKey = tostring(yr) .. "-" .. tostring(doy)
+  if savedFridayReminder and dow == Calendar.FRIDAY and prefs.getString("kahf_reminded_day","") ~= todayKey then
+    pcall(function() editor.putString("kahf_reminded_day", todayKey).apply() end)
+    showToast("Aaj Jummah hai: Surah Al-Kahf parhna na bhoolein")
+    return
+  end
+  if savedDailyReminder and prefs.getString("daily_reminded_day","") ~= todayKey then
+    pcall(function() editor.putString("daily_reminded_day", todayKey).apply() end)
+    showToast("Roz ki Ayat & Hadith tayyar hai")
+    return
+  end
+  if savedPrayerReminder then
+    local cachedRaw = prefs.getString("cached_timings_json", "")
+    if cachedRaw ~= "" then
+      local ok, json = pcall(function() return JSONObject(cachedRaw) end)
+      if ok and json and json.has("data") then
+        local t = json.optJSONObject("data") and json.optJSONObject("data").optJSONObject("timings")
+        if t then
+          local cal = Calendar.getInstance()
+          local nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+          for _, nm in ipairs({"Fajr","Dhuhr","Asr","Maghrib","Isha"}) do
+            local raw = t.optString(nm, "")
+            local hh, mm = raw:match("(%d+):(%d+)")
+            if hh then
+              local diff = (tonumber(hh) * 60 + tonumber(mm)) - nowMin
+              if diff >= 0 and diff <= 30 then
+                showToast(nm .. " ki namaz mein " .. tostring(diff) .. " minute baqi hain")
+                return
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
 local function openSettings()
   showOverlayDialog("Settings", function(body, c, dlg)
+    local function sectionHead(txt)
+      local tv = TextView(ctx); tv.setText("\n" .. txt); tv.setTextColor(c.accent)
+      tv.setTextSize(18); tv.setTypeface(nil, Typeface.BOLD); body.addView(tv)
+    end
+    sectionHead("Prayer & Location")
     local lblAutoLoc = TextView(ctx)
     lblAutoLoc.setText("Automatic GPS / Location Refresh:")
     lblAutoLoc.setTextColor(c.text)
@@ -3547,6 +3712,7 @@ local function openSettings()
     })
     body.addView(btnAutoLocToggle)
 
+    sectionHead("Quran & Audio")
     local lblTr = TextView(ctx)
     lblTr.setText("\nSelect Urdu Translator:")
     lblTr.setTextColor(c.text)
@@ -3623,6 +3789,7 @@ local function openSettings()
     if savedAsrSchool == 0 then spAsr.setSelection(1) else spAsr.setSelection(0) end
     body.addView(spAsr)
 
+    sectionHead("Appearance")
     local lblFont = TextView(ctx)
     lblFont.setText("\nText Font Size:")
     lblFont.setTextColor(c.text)
@@ -3649,6 +3816,25 @@ local function openSettings()
     if savedTheme == "light" then spTheme.setSelection(1) else spTheme.setSelection(0) end
     body.addView(spTheme)
 
+    sectionHead("Reminders & Daily")
+    local function reminderToggle(label, getter, setter)
+      local btn = createStyledButton(label .. ": " .. (getter() and "ON" or "OFF"), c.card, c.text)
+      btn.setOnClickListener(View.OnClickListener{onClick=function()
+        setter(not getter())
+        btn.setText(label .. ": " .. (getter() and "ON" or "OFF"))
+      end})
+      body.addView(btn)
+    end
+    reminderToggle("Daily Ayat & Hadith Reminder", function() return savedDailyReminder end,
+      function(v) savedDailyReminder = v; pcall(function() editor.putBoolean("daily_reminder", v).apply() end) end)
+    reminderToggle("Friday Surah Al-Kahf Reminder", function() return savedFridayReminder end,
+      function(v) savedFridayReminder = v; pcall(function() editor.putBoolean("friday_kahf_reminder", v).apply() end) end)
+    reminderToggle("Prayer Reminder (plugin khulne par)", function() return savedPrayerReminder end,
+      function(v) savedPrayerReminder = v; pcall(function() editor.putBoolean("prayer_reminder", v).apply() end) end)
+    local lblRemNote = TextView(ctx)
+    lblRemNote.setText("Note: Plugin background mein notification nahi bhej sakta, reminder plugin khulne par aata hai.")
+    lblRemNote.setTextColor(c.subtext); body.addView(lblRemNote)
+    sectionHead("About")
     local btnSave = createStyledButton("Save Settings", c.accent, c.btnText)
     btnSave.setOnClickListener(View.OnClickListener{
       onClick = function()
@@ -3775,6 +3961,8 @@ local function showMainMenu()
   local items = {
     {label = "Holy Quran", fn = openHolyQuranMenu},
     {label = "Hadith Books (Sihah-e-Sittah)", fn = openHadithSection},
+    {label = "Roz ki Ayat & Hadith", fn = openDailyAyatHadith},
+    {label = "Friday Surah Al-Kahf", fn = function() fetchSurahAndOpen(18, 1, false) end},
     {label = "6 Kalimas & Namaz Guide", fn = openKalimasAndNamaz},
     {label = "Masnoon Duain", fn = openMasnoonDuain},
     {label = "Custom Duain & Wazaif", fn = openCustomDuainWazaif},
@@ -3824,6 +4012,7 @@ local function showMainMenu()
     refreshCurrentLocation(false, nil)
   end
 
+  pcall(checkInPluginReminders)
   if not updateCheckedOnBoot then
     updateCheckedOnBoot = true
     checkForUpdates(false, dlg)

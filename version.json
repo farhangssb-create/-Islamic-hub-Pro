@@ -1,5 +1,5 @@
 {
-  "version": "7.1",
+  "version": "7.2",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 7.1:\n- Ayat ke baad auto next ayat band\n- Urdu translation human voice (Shamshad Ali Khan, sirf available audio) har translator ke saath, warna TTS\n- Fazool buttons hataye, chhoti ghaltiyan theek"
+  "notes": "Version 7.2:\n- Roz ki Ayat & Hadith\n- Hifz Repeat aur Audio Sleep Timer\n- Friday Surah Al-Kahf reminder aur Ramadan Sehri/Iftar countdown\n- Settings mein saaf sections, reminders plugin khulne par\n- Layout easy, Quran/Hadith upar wahi order"
 }

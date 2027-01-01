@@ -19,7 +19,7 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "7.8"
+local CURRENT_VERSION = "7.9"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
@@ -259,6 +259,15 @@ local function stripHtml(str)
   return trimStr(str)
 end
 
+local function offlineCacheKey(urlStr)
+  local u = tostring(urlStr or "")
+  if u:find("raw.githubusercontent", 1, true) or u:find("version.json", 1, true) or u:find("api.aladhan", 1, true) then return nil end
+  if not (u:find("api.alquran.cloud", 1, true) or u:find("hadith-api", 1, true) or u:find("tafsir", 1, true)) then return nil end
+  local h = 5381
+  for i = 1, #u do h = ((h * 33) + u:byte(i)) % 2147483647 end
+  return "offline_cache_" .. tostring(h)
+end
+
 local function httpGet(urlStr, callback)
   pcall(function()
     Thread(Runnable{
@@ -310,6 +319,16 @@ local function httpGet(urlStr, callback)
         pcall(function()
           Handler(Looper.getMainLooper()).post(Runnable{
             run = function()
+              local ck = offlineCacheKey(urlStr)
+              if ck and result and #tostring(result) < 400000 then
+                pcall(function() editor.putString(ck, tostring(result)).putString(ck .. "_url", tostring(urlStr)).apply() end)
+              elseif ck and not result then
+                local cached = prefs.getString(ck, "")
+                if cached ~= "" and prefs.getString(ck .. "_url", "") == tostring(urlStr) then
+                  result = cached; errMsg = nil
+                  showToast("Offline cache se load ho raha hai")
+                end
+              end
               if callback then pcall(callback, result, errMsg) end
             end
           })
@@ -1103,7 +1122,7 @@ local function getBookmarks()
   return JSONArray()
 end
 
-local function saveBookmark(title, content, category)
+local function saveBookmark(title, content, category, surahNum, ayahNum)
   local arr = getBookmarks()
   for i = 0, arr.length() - 1 do
     local o = arr.optJSONObject(i)
@@ -1115,6 +1134,8 @@ local function saveBookmark(title, content, category)
   obj.put("title", tostring(title or ""))
   obj.put("content", tostring(content or ""))
   obj.put("category", tostring(category or "General"))
+  obj.put("surah", tonumber(surahNum) or 0)
+  obj.put("ayah", tonumber(ayahNum) or 0)
   arr.put(obj)
   pcall(function()
     editor.putString("bookmarks_json", arr.toString()).apply()
@@ -1563,7 +1584,7 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
         local item = ayahsList[currentIndex]
         if item then
           local header = item.isBismillah and (item.surahName .. " - Bismillah") or (item.surahName .. " - Ayah " .. item.numberInSurah)
-          saveBookmark(header, tostring(item.arabic or "") .. "\n\n" .. tostring(item.urdu or ""), "Quran")
+          saveBookmark(header, tostring(item.arabic or "") .. "\n\n" .. tostring(item.urdu or ""), "Quran", item.surahNum, item.numberInSurah)
         end
       end
     })
@@ -1762,6 +1783,16 @@ local function openHolyQuranMenu()
       onNothingSelected = function() end
     })
     body.addView(spQari)
+    local btnQariPreview = createStyledButton("Preview Selected Qari", c.card, c.text)
+    btnQariPreview.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        local qid = qariIds[spQari.getSelectedItemPosition() + 1] or savedQari
+        local br = (qid == "ar.minshawi" or qid == "ar.muhammadayyoub") and "128" or "64"
+        showToast("Qari preview chal raha hai")
+        playAudioUrl("https://cdn.islamic.network/quran/audio/" .. br .. "/" .. qid .. "/1.mp3", nil, function() showToast("Preview load nahi hua, internet check karein") end)
+      end
+    })
+    body.addView(btnQariPreview)
 
     local lblSurah = TextView(ctx)
     lblSurah.setText("\nSelect Surah (1 - 114):")
@@ -2822,7 +2853,7 @@ local function openDigitalTasbeeh()
   if trimStr(activeZikr) == "" then activeZikr = zikrList[1] or "SubhanAllah" end
   local soundEnabled = prefs.getBoolean("tasbeeh_sound", true)
 
-  showOverlayDialog("Digital Tasbeeh Counter", function(body, c)
+  showOverlayDialog("Digital Tasbeeh Counter", function(body, c, dlg)
     local function getCountFor(name)
       return prefs.getInt("zikr_cnt_" .. tostring(name or "Zikr"), 0)
     end
@@ -2899,6 +2930,31 @@ local function openDigitalTasbeeh()
       onClick = function() incrementCount() end
     })
     body.addView(btnCount)
+    local tvVolHint = TextView(ctx)
+    tvVolHint.setText("Volume Up / Volume Down button se bhi count kar sakte hain.")
+    tvVolHint.setTextColor(c.subtext); tvVolHint.setTextSize(14)
+    body.addView(tvVolHint)
+    pcall(function()
+      btnCount.setFocusable(true); btnCount.requestFocus()
+      btnCount.setOnKeyListener(View.OnKeyListener{
+        onKey = function(v, keyCode, event)
+          if event.getAction() == KeyEvent.ACTION_DOWN and (keyCode == KeyEvent.KEYCODE_VOLUME_UP or keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) then
+            incrementCount(); return true
+          end
+          return false
+        end
+      })
+    end)
+    pcall(function()
+      dlg.setOnKeyListener(DialogInterface.OnKeyListener{
+        onKey = function(d, keyCode, event)
+          if event.getAction() == KeyEvent.ACTION_DOWN and (keyCode == KeyEvent.KEYCODE_VOLUME_UP or keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) then
+            incrementCount(); return true
+          end
+          return false
+        end
+      })
+    end)
 
     local btnUndo = createStyledButton("Undo / Minus (-1)", c.card, c.text)
     btnUndo.setOnClickListener(View.OnClickListener{
@@ -3134,6 +3190,19 @@ local function openBookmarksMenu()
             tvC.setTextSize(savedFontSize)
             card.addView(tvC)
 
+            local bmSurah = obj.optInt("surah", 0)
+            local bmAyah = obj.optInt("ayah", 0)
+            if bmSurah <= 0 then
+              local sn, an = tostring(obj.optString("title", "")):match("^(%d+)%.%s+.*Ayah%s+(%d+)")
+              bmSurah = tonumber(sn) or 0; bmAyah = tonumber(an) or 0
+            end
+            if bmSurah > 0 and bmAyah > 0 then
+              local btnOpen = createStyledButton("Open This Ayah", c.accent, c.btnText)
+              btnOpen.setOnClickListener(View.OnClickListener{
+                onClick = function() fetchSurahAndOpen(bmSurah, bmAyah, false) end
+              })
+              card.addView(btnOpen)
+            end
             local btnCopy = createStyledButton("Copy", c.bg, c.text)
             btnCopy.setOnClickListener(View.OnClickListener{
               onClick = function() copyToClipboard(obj.optString("title", "") .. "\n\n" .. obj.optString("content", "")) end
@@ -3188,6 +3257,60 @@ local function openBookmarksMenu()
   end)
 end
 
+
+local function openAzkar()
+  local morning = {
+    {t="Ayat-ul-Kursi", x="Allah, Us ke siwa koi mabood nahi, Woh zinda hai, sab ko qaim rakhne wala hai.", n=1},
+    {t="SubhanAllahi wa bihamdihi", x="SubhanAllahi wa bihamdihi", n=100},
+    {t="La ilaha illallahu wahdahu la sharika lah", x="La ilaha illallahu wahdahu la sharika lah, lahul mulku wa lahul hamdu wa huwa ala kulli shay'in qadeer", n=10},
+    {t="Astaghfirullah", x="Astaghfirullah wa atubu ilayh", n=100},
+    {t="Durood Sharif", x="Allahumma salli ala Muhammadin wa ala aali Muhammad", n=10}
+  }
+  local evening = {
+    {t="Ayat-ul-Kursi", x="Allah, Us ke siwa koi mabood nahi, Woh zinda hai, sab ko qaim rakhne wala hai.", n=1},
+    {t="SubhanAllahi wa bihamdihi", x="SubhanAllahi wa bihamdihi", n=100},
+    {t="Astaghfirullah", x="Astaghfirullah wa atubu ilayh", n=100},
+    {t="Durood Sharif", x="Allahumma salli ala Muhammadin wa ala aali Muhammad", n=10},
+    {t="Hasbunallah", x="Hasbunallahu wa ni'mal wakeel", n=7}
+  }
+  showOverlayDialog("Subah Sham Azkar", function(body, c)
+    local function renderList(title, list, prefix)
+      local head = TextView(ctx); head.setText("\n" .. title); head.setTextColor(c.accent)
+      head.setTextSize(18); head.setTypeface(nil, Typeface.BOLD); body.addView(head)
+      for i, item in ipairs(list) do
+        local key = "azkar_" .. prefix .. "_" .. tostring(i)
+        local btn = createStyledButton("", c.card, c.text)
+        local function refresh()
+          btn.setText(item.t .. " (" .. tostring(prefs.getInt(key, 0)) .. "/" .. tostring(item.n) .. ")\n" .. item.x)
+        end
+        refresh()
+        btn.setOnClickListener(View.OnClickListener{onClick=function()
+          local v = prefs.getInt(key, 0) + 1
+          pcall(function() editor.putInt(key, v).apply() end)
+          refresh()
+          pcall(function() local vib = ctx.getSystemService(Context.VIBRATOR_SERVICE); if vib then vib.vibrate(v >= item.n and 280 or 25) end end)
+          if v >= item.n then showToast(item.t .. " mukammal") end
+        end})
+        body.addView(btn)
+        local btnListen = createStyledButton("Listen: " .. item.t, c.bg, c.text)
+        btnListen.setOnClickListener(View.OnClickListener{onClick=function() speakUrduTTS(item.x, nil) end})
+        body.addView(btnListen)
+      end
+    end
+    renderList("Subah ke Azkar", morning, "morning")
+    renderList("Sham ke Azkar", evening, "evening")
+    local btnReset = createStyledButton("Reset Azkar Counter", c.accent, c.btnText)
+    btnReset.setOnClickListener(View.OnClickListener{onClick=function()
+      pcall(function()
+        local e = prefs.edit()
+        for i = 1, 10 do e.remove("azkar_morning_" .. tostring(i)); e.remove("azkar_evening_" .. tostring(i)) end
+        e.apply()
+      end)
+      showToast("Azkar counter reset ho gaya, dobara kholein")
+    end})
+    body.addView(btnReset)
+  end)
+end
 
 -- Daily Ayat & Hadith, reminders (in-plugin, honest: plugin khulne par)
 local function dayOfYearNow()
@@ -3504,8 +3627,19 @@ end
 
 local function getDailyCalendarLine()
   local ok, line = pcall(function()
+    local cal = Calendar.getInstance()
+    local y = cal.get(Calendar.YEAR); local m = cal.get(Calendar.MONTH) + 1; local d = cal.get(Calendar.DAY_OF_MONTH)
     local sdf = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US)
-    return "Daily Calendar: " .. tostring(sdf.format(Date()))
+    local urduMonths = {"Janvari","Farvari","March","April","Mayi","June","July","August","September","October","November","December"}
+    local hijriMonths = {"Muharram","Safar","Rabi-ul-Awwal","Rabi-us-Sani","Jumada-ul-Awwal","Jumada-us-Sani","Rajab","Shaban","Ramadan","Shawwal","Zilqad","Zilhajj"}
+    local a = math.floor((14 - m) / 12); local y2 = y + 4800 - a; local m2 = m + 12 * a - 3
+    local jd = d + math.floor((153 * m2 + 2) / 5) + 365 * y2 + math.floor(y2 / 4) - math.floor(y2 / 100) + math.floor(y2 / 400) - 32045
+    local days = jd - 1948440 + 1
+    local hy = math.floor((30 * days + 10646) / 10631)
+    local rem = days - ((hy - 1) * 354 + math.floor((3 + 11 * hy) / 30))
+    local hm = math.min(12, math.floor((2 * rem) / 59) + 1)
+    local hd = rem - ((hm - 1) * 29 + math.floor(hm / 2)) + 1
+    return "Daily Calendar: " .. tostring(sdf.format(Date())) .. " | " .. tostring(d) .. " " .. urduMonths[m] .. " " .. tostring(y) .. " | " .. tostring(hd) .. " " .. hijriMonths[hm] .. " " .. tostring(hy) .. " AH"
   end)
   if ok and line and line ~= "" then return line end
   return "Daily Calendar"
@@ -3546,6 +3680,7 @@ local function showMainMenu()
     {label = "Live Prayer Times & Qibla", fn = openPrayerTimes},
     {label = "Zakat Calculator", fn = openZakatCalculator},
     {label = "Digital Tasbeeh Counter", fn = openDigitalTasbeeh},
+    {label = "Subah Sham Azkar", fn = openAzkar},
     {label = "My Bookmarks", fn = openBookmarksMenu},
     {label = "Settings", fn = openSettings},
     {label = "Connect With Us", fn = openConnectWithUs}

@@ -1,5 +1,5 @@
 {
-  "version": "6.0",
+  "version": "7.0",
   "url": "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/main.lua",
-  "notes": "Version 6.0:\n- Fixed require 'import' on line 1\n- Added Farhan Tech Lab WhatsApp Group and Gmail feedback (farhantechlab955@gmail.com)\n- Fixed dialog dismiss and delayed intent launch for links, WhatsApp, and email\n- Added Jump to Paragraph, Copy Full Topic, and safe index/audio handling in story reader"
+  "notes": "Version 7.0:\n- Removed Ambiya Ke Qissay and Seerah-un-Nabi sections\n- Removed top Telegram heading; added Connect With Us at the end (Telegram, WhatsApp Group, Website, YouTube, Email)\n- Qari list increased to 15 reciters and fixed audio for reciters that were not playing\n- Added more Urdu translations (Kanzul Iman, Jawadi, Najafi)\n- Bug fixes and cleaner sections"
 }

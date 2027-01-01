@@ -19,13 +19,15 @@ import "org.json.*"
 local ctx = activity or service
 
 local APP_NAME = "Islamic Hub Pro"
-local CURRENT_VERSION = "6.0"
+local CURRENT_VERSION = "7.0"
 local VERSION_JSON_URL = "https://raw.githubusercontent.com/farhangssb-create/-Islamic-hub-Pro/main/version.json"
 local TELEGRAM_URL = "https://t.me/FarhanTechLab"
 local WHATSAPP_GROUP_NAME = "Farhan Tech Lab"
 local WHATSAPP_GROUP_URL = "https://chat.whatsapp.com/J0WCmWsuY4IEJX9PGFsXkv?s=cl&p=a&iam=2"
 local WHATSAPP_NUMBER = "923323424042"
 local FEEDBACK_EMAIL = "farhantechlab955@gmail.com"
+local WEBSITE_URL = "https://farhantechlab.github.io/"
+local YOUTUBE_URL = "https://www.youtube.com/@FarhanGssb"
 
 local prefs = ctx.getSharedPreferences("IslamicHubProPrefs_v3", 0)
 local editor = prefs.edit()
@@ -1326,683 +1328,6 @@ local function openCustomDuainWazaif()
   end)
 end
 
--- Paragraph-by-Paragraph Reader (Used for 25 Ambiya Ke Qissay & 22 Seerah-un-Nabi Topics)
-local function openParagraphStoryReader(sectionTitle, entryTitle, paragraphs, bookmarkCategory, resumePrefix)
-  if not paragraphs or #paragraphs == 0 then
-    showToast("No content available")
-    return
-  end
-  local pIdx = prefs.getInt(resumePrefix .. "_pidx", 1)
-  if pIdx < 1 or pIdx > #paragraphs then pIdx = 1 end
-
-  showOverlayDialog(entryTitle, function(body, c)
-    local card = createCardContainer(c)
-    local tvStep = TextView(ctx)
-    tvStep.setTextSize(15)
-    tvStep.setTextColor(c.accent)
-    tvStep.setTypeface(nil, Typeface.BOLD)
-    card.addView(tvStep)
-
-    local tvPara = TextView(ctx)
-    tvPara.setTextSize(savedFontSize + 1)
-    tvPara.setTextColor(c.text)
-    tvPara.setPadding(0, 14, 0, 14)
-    card.addView(tvPara)
-    body.addView(card)
-
-    local btnPrev = createStyledButton("Previous Paragraph", c.card, c.text)
-    local btnNext = createStyledButton("Next Paragraph", c.accent, c.btnText)
-    local btnJumpPara = createStyledButton("Jump to Paragraph (1 - " .. tostring(#paragraphs) .. ")", c.card, c.text)
-    local btnListen = createStyledButton("Listen Paragraph (TTS)", c.accent, c.btnText)
-    local btnStop = createStyledButton("Stop Voice", c.card, c.text)
-    local btnCopy = createStyledButton("Copy Paragraph", c.card, c.text)
-    local btnCopyAll = createStyledButton("Copy Full Topic (" .. tostring(#paragraphs) .. " Paras)", c.card, c.text)
-    local btnShare = createStyledButton("Share Paragraph on WhatsApp", c.card, c.text)
-    local btnBookmark = createStyledButton("Bookmark Paragraph", c.card, c.text)
-
-    body.addView(btnPrev)
-    body.addView(btnNext)
-    body.addView(btnJumpPara)
-    body.addView(btnListen)
-    body.addView(btnStop)
-    body.addView(btnCopy)
-    body.addView(btnCopyAll)
-    body.addView(btnShare)
-    body.addView(btnBookmark)
-
-    local function updateParaView()
-      if pIdx < 1 then pIdx = 1 end
-      if pIdx > #paragraphs then pIdx = #paragraphs end
-      local paraText = tostring(paragraphs[pIdx] or "")
-      tvStep.setText(sectionTitle .. " | Paragraph " .. tostring(pIdx) .. " of " .. tostring(#paragraphs))
-      tvPara.setText(paraText)
-      btnJumpPara.setText("Jump to Paragraph (" .. tostring(pIdx) .. "/" .. tostring(#paragraphs) .. ")")
-      pcall(function()
-        editor.putInt(resumePrefix .. "_pidx", pIdx).apply()
-      end)
-    end
-
-    btnPrev.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        if pIdx > 1 then
-          stopAllAudio()
-          pIdx = pIdx - 1
-          updateParaView()
-        else
-          showToast("First paragraph")
-        end
-      end
-    })
-
-    btnNext.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        if pIdx < #paragraphs then
-          stopAllAudio()
-          pIdx = pIdx + 1
-          updateParaView()
-        else
-          showToast("Last paragraph")
-        end
-      end
-    })
-
-    btnJumpPara.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local input = EditText(ctx)
-        input.setHint("Enter paragraph number (1 - " .. tostring(#paragraphs) .. ")")
-        input.setInputType(2)
-        local jDlg = newJieshuoDialog("Jump to Paragraph")
-        jDlg.setView(input)
-        jDlg.setPositiveButton("Go", DialogInterface.OnClickListener{
-          onClick = function()
-            local num = tonumber(input.getText().toString())
-            if num and num >= 1 and num <= #paragraphs then
-              stopAllAudio()
-              pIdx = math.floor(num)
-              updateParaView()
-            else
-              showToast("Enter number between 1 and " .. tostring(#paragraphs))
-            end
-          end
-        })
-        jDlg.setNegativeButton("Cancel", nil)
-        pcall(function() jDlg.show() end)
-      end
-    })
-
-    btnListen.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        speakUrduTTS(tostring(paragraphs[pIdx] or ""), nil)
-      end
-    })
-
-    btnStop.setOnClickListener(View.OnClickListener{
-      onClick = function() stopAllAudio() end
-    })
-
-    btnCopy.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local paraText = tostring(paragraphs[pIdx] or "")
-        copyToClipboard(entryTitle .. " (Paragraph " .. pIdx .. "/" .. #paragraphs .. ")\n\n" .. paraText)
-      end
-    })
-
-    btnCopyAll.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        copyToClipboard(entryTitle .. "\n\n" .. table.concat(paragraphs, "\n\n"), entryTitle)
-      end
-    })
-
-    btnShare.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local paraText = tostring(paragraphs[pIdx] or "")
-        shareOnWhatsApp(entryTitle .. " (Paragraph " .. pIdx .. "/" .. #paragraphs .. ")\n\n" .. paraText .. "\n\nShared via Islamic Hub Pro")
-      end
-    })
-
-    btnBookmark.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local paraText = tostring(paragraphs[pIdx] or "")
-        saveBookmark(entryTitle .. " - Para " .. pIdx .. "/" .. #paragraphs, paraText, bookmarkCategory)
-      end
-    })
-
-    updateParaView()
-  end)
-end
-
--- 25 Ambiya Ke Qissay (Strictly 25 Prophets, Paragraph-by-Paragraph)
-local AMBIYA_STORIES = {
-  {
-    name = "1. Hazrat Adam (A.S.)",
-    paras = {
-      "Hazrat Adam (A.S.) insaniyat ke pehle insaan aur silsila-e-nabuwat ke pehle Nabi hain, jinhein Allah Ta'ala ne apni qudrat aur hikmat se paida farmaya.",
-      "Quran-e-Majeed mein Allah Ta'ala ne farmaya ke woh zameen mein ek khalifa (naib) banane wale hain, jo haq, insaf, aur ibadat ke saath zimmedari nibhayega.",
-      "Jab Allah ne zameen mein khalifa banane ka irada zahir farmaya to farishton ne adab ke saath arz kiya ke kya tu aise ko banayega jo zameen mein fasad phailayega aur khoon bahayega, jabke hum teri hamd aur taqdees bayan karte hain.",
-      "Allah Ta'ala ne farishton ko jawab diya ke 'Main woh jaanta hoon jo tum nahi jaante', jis se zahir hua ke insani takhleeq mein aisi hikmaten posheeda hain jo abhi samne aani hain.",
-      "Hazrat Adam (A.S.) ki takhleeq ka madda zameen ki mitti thi, jisme mukhtalif rangon aur khususiyaat ki mitti shamil thi, is liye aulad-e-Adam mein bhi mukhtalif rang aur mizaj paaye jate hain.",
-      "Allah Ta'ala ne apne haath se (ya khaas qudrat-e-kamila se) Hazrat Adam (A.S.) ki takhleeq farmayi aur un mein apni taraf se rooh phoonki.",
-      "Rooh phoonke jaane ke baad Hazrat Adam (A.S.) ne chheenk li aur Allah ke ilham se 'Alhamdulillah' kaha, jis par Rab ne farmaya: 'Yarhamuka Rabbuka' (tujh par tera Rab rehem farmaye).",
-      "Allah Ta'ala ne Hazrat Adam (A.S.) ko tamaam cheezon ke naam sikhaaye, yani unhein ilm, samajh, aur ma'rifat ki woh qudrat di jo farishton ko nahi di gayi thi.",
-      "Phir Allah ne un cheezon ke naam farishton ke samne pesh kiye aur farmaya ke agar tum sachay ho to mujhe inke naam batao.",
-      "Farishton ne apni bargah mein tasleem kiya: 'Subhanaka la ilma lana illa ma allamtana' — aye Allah, tu paak hai, humein utna hi ilm hai jitna tune humein sikhaya hai.",
-      "Iske baad Allah ne Hazrat Adam (A.S.) se farmaya ke woh farishton ko un cheezon ke naam batayein, aur jab unhon ne naam bata diye to insani ilm ki fazilat wazeh ho gayi.",
-      "Allah ne farishton ko hukam diya ke Hazrat Adam (A.S.) ko sajda karo, to tamaam farishton ne Allah ke hukam ki ta'meel mein sajda kiya.",
-      "Sirf Iblis ne takabbur aur zidd ki wajah se sajda karne se inkar kiya aur apne aap ko mitti se bane hue insaan se behtar samajhne laga.",
-      "Allah ne Iblis se poocha ke kis cheez ne tujhe rok diya ke tu us hasti ko sajda kare jise maine apne haath se banaya, kya tune takabbur kiya ya tu un mein hai jo unche martbe wale hain.",
-      "Iblis ne apni ghalat qiyas-arai pesh karte hue kaha: 'Ana khairun minhu khalaqtani min narin wa khalaqtahu min tin' — main is se behtar hoon, tune mujhe aag se paida kiya aur ise mitti se.",
-      "Yeh pehla takabbur tha jisne Iblis ko rehmat-e-ilahi se door kiya aur us par mardoodiyat aur lanat ka faisla saabit hua.",
-      "Iblis ne Allah se qiyamat ke din tak mohlat mangi taake woh aulad-e-Adam ko gumrah kar sake, aur Allah ne use uski aazmaish ke daire mein mohlat di.",
-      "Iblis ne dhamki di ke woh aulad-e-Adam ke samne, peechay, daayein, aur baayein har taraf se aakar unhein gherega aur unmein se aksar ko shukr-guzar nahi payega.",
-      "Iske muqable mein Allah Ta'ala ne wazeh farmaya ke mere mukhlis bandon par Iblis ka koi zor nahi chalega.",
-      "Hazrat Adam (A.S.) aur unki rafeeqa-e-hayat Hazrat Hawwa ko jannat mein rehne aur wahan ki ne'maton se ba-faraghat khane peene ki ijazat di gayi.",
-      "Jannat mein har jagah khane peene ki khuli chhoot thi, siwaye ek khaas darakht ke jiske qareeb jaane se Allah ne mana farmaya tha.",
-      "Allah ne farmaya ke is darakht ke qareeb na jaana, warna tum zaalimon mein se ho jaoge.",
-      "Shaitan ne jannat mein bhi dhoka dene aur ghaflat mein daalne ki koshish ki aur unhein yeh yaqeen dilane ki koshish ki ke is darakht ka phal khane se hamesha rehne ya farishta banne ka darja mil sakta hai.",
-      "Shaitan ne jhooti qasmen kha kar yeh zahir kiya ke woh unka khair-khwah aur naseehat karne wala hai.",
-      "Aakhir-kar us darakht se kha lene ki laghzish sarzad hui, aur dono ke samne unka libas-e-jannat (ya satr ka parda) zahir ho gaya.",
-      "Dono ne jannat ke darakhton ke patton se apna satr dhanpne ki koshish ki aur apni ghalati par nihayat sharminda aur nidamat-zada hue.",
-      "Yahan insani fitrat ka ek bohot bara sabq samne aata hai ke ghalati ke baad chhupane ya zid karne ke bajaye foran Allah ki taraf ruju karna chahiye.",
-      "Hazrat Adam (A.S.) aur Hazrat Hawwa ne baghair kisi bahane ke apni laghzish ka iqrar kiya aur Rab ke huzoor girya-o-zari ki.",
-      "Quran ne unki woh mashhoor dua mehfooz farmayi: 'Rabbana zalamna anfusana wa in lam taghfir lana wa tarhamna lanakunanna minal khasirin'.",
-      "Is dua ka matlab hai: 'Aye hamare Rab! Humne apni jaanon par zulm kiya, aur agar tu humein na bakhshe aur hum par rehem na farmaye to hum yaqeenan nuqsan uthane walon mein se ho jayenge.'",
-      "Allah Ta'ala ne Hazrat Adam (A.S.) ko chand kalimaat sikhaaye (tauba ke alfaaz), jin ke zariye unhon ne maafi mangi aur Allah ne unki tauba qubool farmai.",
-      "Allah Ta'ala 'Tawwab' (bohot zyada tauba qubool karne wala) aur 'Rahim' (nihayat meherban) hai, is liye usne unhein maaf farma diya.",
-      "Phir Allah ne hukam diya ke tum sab (Adam, Hawwa, aur Shaitan) zameen par utar jao, aur har ek doosre ka dushman rahega.",
-      "Zameen par aane ke baad bhi Allah ne unhein be-sahar nahi chhora balkay farmaya ke jab bhi meri taraf se koi hidayat aaye to jo meri hidayat ki pairawi karega use na koi khauf hoga aur na koi gham.",
-      "Aur jo meri hidayat se munh morega uske liye tang aur mushkil zindagi hogi aur qiyamat ke din use andha kar ke uthaya jayega.",
-      "Hazrat Adam (A.S.) ne zameen par aakar ibadat, khidmat, aur aulad ki tarbiyat ka aaghaz kiya.",
-      "Aap ke do betay Habeel aur Qabeel ka waqia Quran mein zikr hua hai, jo qurbani, hasad, aur na-haq qatl ki pehli misal hai.",
-      "Habeel ne khalis niyyat se behtareen maal ki qurbani pesh ki jo qubool hui, jabke Qabeel ne na-pasandida cheez pesh ki aur qubool na hone par hasad mein mubtila hua.",
-      "Qabeel ne apne bhai ko qatal kar diya aur us waqt woh hairan hua ke is laash ka kya kare, phir Allah ne ek kauwa bheja jo zameen khod kar apna hissa dafan karne ka tareeqa dikhata tha.",
-      "Hazrat Adam (A.S.) ne is waqie par sakht gham aur ranj ka izhar kiya, kyunke aulad ke darmiyan yeh pehli badi tabahi thi.",
-      "Hazrat Adam (A.S.) ke baad unki aulad mein Hazrat Shees (A.S.) aur deegar nek log aaye jinhone tauheed aur deen ki shama roshan rakhi.",
-      "Har daur mein insaan ko do raaston ka samna raha: ek raasta Allah ki itaat, shukr, aur tauba ka, aur doosra raasta Shaitan ki pairawi aur ghaflat ka.",
-      "Hazrat Adam (A.S.) ki zindagi humein sikhati hai ke insaan khata ka putla zaroor hai, lekin behtareen khatakar woh hain jo foran tauba aur islah karte hain.",
-      "Aap ki seerat mein insaniyat ki izzat, ilm ki ahmiyat, aur Allah par mukammal tawakkul ka paigham mojood hai.",
-      "Jab bhi momin koi gunah ya kotahi kar baithe to Hazrat Adam (A.S.) ki tarah mayus hone ke bajaye Allah ki rehmat se maafi mangni chahiye.",
-      "Zameen par aabadi aur tamaddun ki pehli buniyad Hazrat Adam (A.S.) ke daur mein rakhi gayi, jahan zaban, ilm, aur ibadat ne parwan charha.",
-      "Quran-e-Majeed mein mukhtalif jagahon par Hazrat Adam (A.S.) ka zikr aakar insaan ko uski asal (mitti aur rooh) yaad dilata hai taake woh takabbur se bache.",
-      "Jis insaan ko apni asal aur apne Rab ki qudrat yaad rehti hai, woh zulm, ghamand, aur na-shukri se bach kar ek behtar insaan banta hai.",
-      "Hazrat Adam (A.S.) ka qissa hamesha ke liye yeh paigham deta hai ke hidayat ka rasta itaat, tawazu, aur sachchi tauba se khulta hai.",
-      "Allah Ta'ala hazrat Adam (A.S.) aur tamaam Ambiya-e-Kiram par apni rehmaten aur salamtiyan nazil farmaye. Ameen."
-    }
-  },
-  {
-    name = "2. Hazrat Idris (A.S.)",
-    paras = {
-      "Hazrat Idris (A.S.) qadim Ambiya-e-Kiram mein se hain jin ka zikr Quran-e-Majeed mein siddiq aur nabi ke laqab se aaya hai.",
-      "Aap nihayat sachay, ibadat guzar, aur ilm-o-hikmat se aarasta thay.",
-      "Allah Ta'ala ne aap ko buland maqam ata farmaya aur aap ne apni qaum ko tauheed aur nek amal ki dawat di."
-    }
-  },
-  {
-    name = "3. Hazrat Nuh (A.S.)",
-    paras = {
-      "Hazrat Nuh (A.S.) ko but-parasti aur gumrahi mein doobi qaum ki taraf bheja gaya. Aap ne 950 saal tak raat-din tauheed ki dawat di.",
-      "Qaum ki aksariyat ne mazak uraya aur mukhalifat ki, jabke thore se iman walon ne aap ka saath diya.",
-      "Jab qaum ke kufr aur zulm ki inteha ho gayi to Allah ke hukam se aap ne ek azeem kashti tayar ki.",
-      "Toofan-e-Nuh aaya aur iman walon aur har joray ke saath kashti bach gayi, jabke na-farman toofan mein gharq hue."
-    }
-  },
-  {
-    name = "4. Hazrat Hud (A.S.)",
-    paras = {
-      "Hazrat Hud (A.S.) qaum-e-Aad ki taraf mab'oos hue jo taqatwar jismon aur buland imaraton par fakhr karti thi.",
-      "Aap ne unhein sirf ek Allah ki ibadat aur shukr-guzari ki dawat di, lekin unhon ne sarkashi ki.",
-      "Aakhir-kar ek sakht aur tabah-kun aandhi ke zariye sarkash qaum ka anjam samne aaya aur iman walon ko bachaya gaya."
-    }
-  },
-  {
-    name = "5. Hazrat Salih (A.S.)",
-    paras = {
-      "Hazrat Salih (A.S.) qaum-e-Thamud ki taraf bheje gaye jo paharon ko tarash kar ghar banati thi.",
-      "Unke mutalibe par Allah Ta'ala ne ek mojza-numa oontni paida farmai aur hukam diya ke use nuqsan na pohanchaya jaye.",
-      "Qaum ke badbakhton ne oontni ko qatal kar diya aur nabi ko chalengh kiya, jis ke baad un par azaab nazil hua."
-    }
-  },
-  {
-    name = "6. Hazrat Ibrahim (A.S.)",
-    paras = {
-      "Hazrat Ibrahim (A.S.) ko Khalilullah kaha jata hai. Aap ne apne walid aur qaum ke samne but-parasti ke batil hone ki wazeh daleelen pesh keen.",
-      "Jab qaum ne aap ko aag mein daala to Allah ke hukam se aag thandi aur salamat ho gayi.",
-      "Aap ne hijrat ki, baitullah ki tameer mein Hazrat Ismail (A.S.) ke saath hissa liya, aur azeem qurbani aur tasleem-e-raza ki misal qaim ki."
-    }
-  },
-  {
-    name = "7. Hazrat Lut (A.S.)",
-    paras = {
-      "Hazrat Lut (A.S.) Hazrat Ibrahim (A.S.) ke bhatijay aur nabi thay, jinhein Sodom ke ilaqay ki qaum ki taraf bheja gaya.",
-      "Woh qaum behayai aur fitrat ke khilaf buraiyon mein mubtila thi. Hazrat Lut (A.S.) ne unhein barha samjhaya aur pakizgi ki dawat di.",
-      "Jab unhon ne islah se inkar kiya to subah ke waqt Allah ke farishton ke zariye azaab aaya aur nek log bacha liye gaye."
-    }
-  },
-  {
-    name = "8. Hazrat Ismail (A.S.)",
-    paras = {
-      "Hazrat Ismail (A.S.) Hazrat Ibrahim (A.S.) ke sahibzada aur nabi thay. Bachpan mein jab walida ke saath wadi-e-Makkah mein chhoray gaye to sabr o yaqeen ka aalam tha.",
-      "Zamzam ka chashma jaari hua aur wahin aabadi aur barakat ka aaghaz hua.",
-      "Qurbani ke waqt baap-bete dono ne Allah ke hukam ke aage sar jhuka diya, aur baad mein dono ne mil kar Kaaba ki deewaren buland keen."
-    }
-  },
-  {
-    name = "9. Hazrat Ishaq (A.S.)",
-    paras = {
-      "Hazrat Ishaq (A.S.) ki basharat farishton ne Hazrat Ibrahim (A.S.) aur Bibi Sarah ko burhapay mein di thi.",
-      "Aap bhi nabi aur saleh shakhsiyat thay, jin ki nasal se aage chal kar kai Ambiya-e-Kiram mab'oos hue."
-    }
-  },
-  {
-    name = "10. Hazrat Yaqub (A.S.)",
-    paras = {
-      "Hazrat Yaqub (A.S.) ka laqab Israeel tha. Aap ne barha sabr aur Allah par bharose ki azeem misal pesh ki.",
-      "Apne pyare betay Hazrat Yusuf (A.S.) ki judai mein barson sabr-e-jameel ikhtiyar kiye rakha aur kabhi Allah ki rehmat se mayus na hue."
-    }
-  },
-  {
-    name = "11. Hazrat Yusuf (A.S.)",
-    paras = {
-      "Hazrat Yusuf (A.S.) ne bachpan mein khwab dekha ke gyarah sitaray, sooraj aur chaand unhein sajda kar rahe hain.",
-      "Bhaiyon ki hasad ke baad aap kunwen mein daale gaye, phir Misr pohnche, jahan pak-damani aur aazmaishon ke baad qaid ka samna bhi karna para.",
-      "Khwab ki tabeer aur amanatdari ki wajah se aap ko Misr ke khazanon ka ikhtiyar mila, aur aakhir-kar walid aur bhaiyon se mukammal milap aur maaf-o-darguzar ka manzar samne aaya."
-    }
-  },
-  {
-    name = "12. Hazrat Shuaib (A.S.)",
-    paras = {
-      "Hazrat Shuaib (A.S.) Madyan ki qaum ki taraf bheje gaye jo naap-tol mein kami aur ma'ashi be-imani karti thi.",
-      "Aap ne khateebana andaaz mein unhein Allah ki ibadat, adl, aur haq-talafi se bachne ki nasihat ki."
-    }
-  },
-  {
-    name = "13. Hazrat Ayyub (A.S.)",
-    paras = {
-      "Hazrat Ayyub (A.S.) shukr aur sabr ka behtareen namoona thay. Sakht bimari aur maal-o-asbab ke nuqsan ke bawajood aap ki zaban par shikwa nahi aaya.",
-      "Aap ne adab ke saath apne Rab ko pukara to Allah ne unki takleef door farmai aur pehle se zyada khair-o-barkat ata farmai."
-    }
-  },
-  {
-    name = "14. Hazrat Dhul-Kifl (A.S.)",
-    paras = {
-      "Hazrat Dhul-Kifl (A.S.) ka zikr Quran-e-Majeed mein sabr karne walon aur nek bandon mein aaya hai.",
-      "Aap ne apni zimmedariyon aur ehd ko poori sanjidgi aur sabr ke saath nibhaya."
-    }
-  },
-  {
-    name = "15. Hazrat Musa (A.S.)",
-    paras = {
-      "Hazrat Musa (A.S.) Kalimullah hain. Firaun ke zulm ke daur mein Allah ne unhein bachaya aur parwarish ka intezam farmaya.",
-      "Wadi-e-Tuwa mein nabuwat aur asaa samet mojzat mile, aur Firaun ke samne haq ka paigham rakhne ka hukam mila.",
-      "Bani Israel ko Firaun ki ghulami se nikal kar bahr-e-qulzum paar karaya gaya, aur Kohe-Tur par Taurat aur hidayat ke ahkam ata hue."
-    }
-  },
-  {
-    name = "16. Hazrat Harun (A.S.)",
-    paras = {
-      "Hazrat Harun (A.S.) Hazrat Musa (A.S.) ke bhai aur muawin nabi thay. Hazrat Musa (A.S.) ki dua par Allah ne unhein quwwat aur madadgar banaya.",
-      "Woh fasih-ul-lisan aur narm-mizaj thay, aur Firaun ke darbar aur qaum ki islah mein shana-ba-shana khare rahe."
-    }
-  },
-  {
-    name = "17. Hazrat Dawud (A.S.)",
-    paras = {
-      "Hazrat Dawud (A.S.) nabi bhi thay aur badshah bhi. Allah ne unhein Zaboor ata farmayi, awaz mein dilkashi di, aur loha narm karne ka mojza diya.",
-      "Woh adl-o-insaf se faisle karte, rozon aur ibadat ka ehtamam karte, aur apne haath ki kamai se guzara karte thay."
-    }
-  },
-  {
-    name = "18. Hazrat Sulaiman (A.S.)",
-    paras = {
-      "Hazrat Sulaiman (A.S.) Hazrat Dawud (A.S.) ke sahibzada, nabi aur azeem hukmaran thay.",
-      "Allah ne unhein hawa, jinnat, aur parindon/janwaron ki boli samajhne ki khaas qudrat aur azeem saltanat ata farmai, jis par woh hamesha Allah ka shukr ada karte thay."
-    }
-  },
-  {
-    name = "19. Hazrat Ilyas (A.S.)",
-    paras = {
-      "Hazrat Ilyas (A.S.) ne apni qaum ko 'Ba'l' namak but ki parastish chhor kar akele Allah ki ibadat ki dawat di.",
-      "Aap ke zikr ke saath salamti aur izzat ka paigham aaya hai."
-    }
-  },
-  {
-    name = "20. Hazrat Al-Yasa (A.S.)",
-    paras = {
-      "Hazrat Al-Yasa (A.S.) Bani Israel ke aham Ambiya mein se hain, jin ka zikr Quran mein ikhtiyar aur fazilat walon ke saath aaya hai.",
-      "Aap ne apne pehle aanay wale Ambiya ki dawat aur shariat ko aage barhaya."
-    }
-  },
-  {
-    name = "21. Hazrat Yunus (A.S.)",
-    paras = {
-      "Hazrat Yunus (A.S.) ko Ninawa ki badi aabadi ki taraf bheja gaya. Qaum ke rawayye aur aazmaish ke dauran aap samundar aur machli ke waqie se guzray.",
-      "Andheron mein aap ne yeh dua parhi: 'La ilaha illa anta subhanaka inni kuntu minaz zalimin'. Allah ne tauba qubool ki aur qaum ko bhi iman aur hidayat naseeb hui."
-    }
-  },
-  {
-    name = "22. Hazrat Zakariya (A.S.)",
-    paras = {
-      "Hazrat Zakariya (A.S.) Bait-ul-Muqaddas mein ibadat aur Hazrat Maryam (R.A.) ki khidmat aur kafalat ke zimmedar thay.",
-      "Burhapay aur bandh-pan ke bawajood unhon ne posheeda awaaz mein Allah se nek janashin ki dua ki, jo qubool hui."
-    }
-  },
-  {
-    name = "23. Hazrat Yahya (A.S.)",
-    paras = {
-      "Hazrat Yahya (A.S.) Hazrat Zakariya (A.S.) ke betay aur nabi thay. Bachpan hi mein unhein hikmat aur samajh ata ki gayi.",
-      "Woh nihayat parhezgar, narm-dil, aur walidain ke saath husn-e-sulook karne wale thay."
-    }
-  },
-  {
-    name = "24. Hazrat Isa (A.S.)",
-    paras = {
-      "Hazrat Isa (A.S.) Hazrat Maryam (R.A.) ke sahibzada aur baghair walid ke paidaish ka azeem mojza hain.",
-      "Unhein Injeel aur wazeh nishaniyan ata keen gayin, aur Bani Israel ko Allah ki bandagi aur akhlaq ki dawat di. Allah ne unhein aasmanon par utha liya."
-    }
-  },
-  {
-    name = "25. Khatam-un-Nabiyyin Hazrat Muhammad (S.A.W.)",
-    paras = {
-      "Hazrat Muhammad (S.A.W.) aakhri Nabi aur Rasool hain, jinhein Allah Ta'ala ne 'Rahmatul-lil-Alamin' bana kar bheja.",
-      "Aap par Quran-e-Majeed nazil hua, jo qiyamat tak aane walon ke liye mukammal hidayat aur roshni hai.",
-      "Aap ki seerat, akhlaq, adl, aur dawat ne insani tareekh ko badal diya, aur aap ke baad koi nabi nahi aayega."
-    }
-  }
-}
-
-local function openAmbiyaStoriesSection()
-  showOverlayDialog("Ambiya Ke Qissay (25 Ambiya)", function(body, c)
-    local names = {}
-    for _, st in ipairs(AMBIYA_STORIES) do
-      table.insert(names, st.name)
-    end
-
-    local lastIdx = prefs.getInt("ambiya_last_idx", 0)
-    if lastIdx >= 1 and lastIdx <= #AMBIYA_STORIES then
-      local btnRes = createStyledButton("Resume: " .. AMBIYA_STORIES[lastIdx].name, c.accent, c.btnText)
-      btnRes.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          local st = AMBIYA_STORIES[lastIdx]
-          openParagraphStoryReader("Ambiya Ke Qissay", st.name, st.paras, "Ambiya", "ambiya_" .. tostring(lastIdx))
-        end
-      })
-      body.addView(btnRes)
-    end
-
-    local lblSel = TextView(ctx)
-    lblSel.setText("\nSelect from 25 Ambiya-e-Kiram:")
-    lblSel.setTextColor(c.text)
-    body.addView(lblSel)
-
-    local sp = Spinner(ctx)
-    sp.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, names))
-    if lastIdx >= 1 and lastIdx <= #AMBIYA_STORIES then
-      sp.setSelection(lastIdx - 1)
-    end
-    body.addView(sp)
-
-    local btnOpen = createStyledButton("Open Story (Paragraph by Paragraph)", c.accent, c.btnText)
-    btnOpen.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local idx = sp.getSelectedItemPosition() + 1
-        local st = AMBIYA_STORIES[idx]
-        if st then
-          pcall(function() editor.putInt("ambiya_last_idx", idx).apply() end)
-          openParagraphStoryReader("Ambiya Ke Qissay", st.name, st.paras, "Ambiya", "ambiya_" .. tostring(idx))
-        end
-      end
-    })
-    body.addView(btnOpen)
-
-    for idx, st in ipairs(AMBIYA_STORIES) do
-      local card = createCardContainer(c)
-      local tvT = TextView(ctx)
-      tvT.setText(st.name .. " (" .. tostring(#st.paras) .. " Paragraphs)")
-      tvT.setTextColor(c.accent)
-      tvT.setTextSize(17)
-      tvT.setTypeface(nil, Typeface.BOLD)
-      card.addView(tvT)
-
-      local btnRead = createStyledButton("Read Paragraph by Paragraph", c.bg, c.text)
-      btnRead.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          pcall(function() editor.putInt("ambiya_last_idx", idx).apply() end)
-          openParagraphStoryReader("Ambiya Ke Qissay", st.name, st.paras, "Ambiya", "ambiya_" .. tostring(idx))
-        end
-      })
-      card.addView(btnRead)
-      body.addView(card)
-    end
-  end)
-end
-
--- Seerah-un-Nabi ﷺ (22 Complete Chronological & Thematic Topics, Paragraph-by-Paragraph)
-local SEERAH_TOPICS = {
-  {
-    title = "1. Arab Ka Muashrati, Mazhabi Aur Siyasi Pas-e-Manzar",
-    paras = {
-      "Nabuwat se pehle jazira-numa Arab qabaili nizam ke tehat chalta tha, jahan har qabila apni asabiyat aur tahaffuz ko sab se ahem samajhta tha.",
-      "Mazhabi taur par aksar log but-parasti mein mubtila thay, jabke muashray mein kamzoron, yateemon, aur khawateen ke huqooq pamaal hote thay.",
-      "Is pur-ashob pas-e-manzar mein ek aisi hidayat aur nizam ki zaroorat thi jo insaniyat ko haq, adl, aur tauheed ki taraf laye."
-    }
-  },
-  {
-    title = "2. Aam-ul-Feel Aur Wiladat-e-Ba-Sa'adat",
-    paras = {
-      "Nabi Kareem ﷺ ki wiladat se qareeb Abrahah ne Kaaba dhane ke liye lashkar bheja, lekin Allah ke hukam se ababeel parindon ke zariye uski fauj nakaam aur tabah hui.",
-      "Usi saal (Aam-ul-Feel) mein Rabi-ul-Awwal ke mubarak mahine mein Hazrat Abdullah aur Hazrat Amina ke ghar Khatam-un-Nabiyyin Hazrat Muhammad ﷺ ki wiladat hui.",
-      "Aap ki aamad ne duniya mein noor, aman, aur hidayat ke naye daur ki buniyad rakhi."
-    }
-  },
-  {
-    title = "3. Bachpan, Halima Sa'diya Aur Parwarish",
-    paras = {
-      "Arab ki riwayat ke mutabiq doodh pilane ke liye aap ko Banu Sa'd ki Hazrat Halima Sa'diya (R.A.) ke supurd kiya gaya.",
-      "Aap ke aane se unke ghar, rizq, aur sawari mein barakat zahir hui, aur wahin shaqq-e-sadr ka ahem waqia bhi pesh aaya.",
-      "Chhe saal ki umar mein walida ka inteqal hua to dada Hazrat Abdul Muttalib ne, aur unke baad chacha Hazrat Abu Talib ne shafqat se parwarish ki."
-    }
-  },
-  {
-    title = "4. Jawani, Tijarat Aur Hilf-ul-Fudul",
-    paras = {
-      "Jawani mein aap ne tijarat ko ikhtiyar kiya aur Sham ke tijarti safar mein aap ki diyanatdari aur behtareen akhlaq sab par zahir hue.",
-      "Makkah mein mazloomon ke insaf ke liye 'Hilf-ul-Fudul' namak muahida hua jis mein aap ne barh-charh kar hissa liya aur farmaya ke aaj bhi aisi dawat mile to labbaik kahoon ga."
-    }
-  },
-  {
-    title = "5. Sadiq o Ameen Ki Pehchan Aur Hajar-e-Aswad Ka Faisla",
-    paras = {
-      "Pure Makkah mein aap 'Sadiq' (sachay) aur 'Ameen' (amanatdar) ke naam se pehchane jate thay; mukhalif bhi apni amanaten aap ke paas rakhte thay.",
-      "Jab Kaaba ki tameer-e-nau ke waqt Hajar-e-Aswad rakhne par qabail mein ikhtilaf barha to aap ne chadar ke zariye aisa insaf-pasand faisla kiya jis se sab mutmain ho gaye."
-    }
-  },
-  {
-    title = "6. B'asat Aur Ghar-e-Hira Mein Pehli Wahi",
-    paras = {
-      "Chalis saal ki umar ke qareeb aap aksar Ghar-e-Hira mein tanhai aur fikr-e-insaniyat ke saath waqt guzarte thay.",
-      "Wahin Hazrat Jibreel (A.S.) ke zariye Surah Alaq ki pehli aayat nazil huin: 'Iqra' — parh apne Rab ke naam se jisne paida kiya.'",
-      "Ghar wapas aakar Hazrat Khadija (R.A.) ne aap ko tasalli di aur aap ke aala akhlaq ki gawahi di."
-    }
-  },
-  {
-    title = "7. Dawat-e-Islam Ka Aaghaz (Dawat-e-Sirri)",
-    paras = {
-      "Ibtida mein dawat ka kaam qareebi ahbab aur bharose walon tak mehdood rakha gaya taake naye iman walon ki tarbiyat aur hifazat ho sake.",
-      "Hazrat Khadija (R.A.), Hazrat Ali (R.A.), Hazrat Zaid bin Haritha (R.A.), aur Hazrat Abu Bakr Siddiq (R.A.) awal-een iman laane walon mein shamil thay."
-    }
-  },
-  {
-    title = "8. Dawat-e-Alaniya Aur Quraysh Ki Mukhalifat",
-    paras = {
-      "Allah ke hukam se aap ne Koh-e-Safa par jama ho kar khullam-khulla tauheed aur aakhirat ki dawat pesh ki.",
-      "Quraysh ke sardaron ne apni sardari aur purane aqaid khatre mein dekh kar dawat ko rokne ki koshishen keen, lekin haq ki aawaz rukne wali na thi."
-    }
-  },
-  {
-    title = "9. Makki Daur Ki Aazmaishain Aur Hijrat-e-Habsha",
-    paras = {
-      "Musalmanon par zehni aur jismani sakhtiyan barhaye gayin, lekin sahaba (R.A.) ne sabr aur sabit-qadmi ki azeem misalen qaim keen.",
-      "Zulm ki shiddat ke sabab do martaba Habsha ki taraf hijrat ki gayi jahan Najashi ke adil darbar mein musalmanon ne apna moqif wazeh kiya."
-    }
-  },
-  {
-    title = "10. Sha'b-e-Abi-Talib Aur Aam-ul-Huzn",
-    paras = {
-      "Banu Hashim ka mukammal muqata'a (social boycott) kiya gaya aur teen saal tak Sha'b-e-Abi-Talib mein sakht tangi ke bawajood iman ki roshni qaim rahi.",
-      "Usi daur ke qareeb Hazrat Khadija (R.A.) aur Hazrat Abu Talib ka wisal hua, jis se aap ko shadeed sadma pohncha aur us saal ko 'Aam-ul-Huzn' kaha gaya."
-    }
-  },
-  {
-    title = "11. Isra Aur Mi'raj Ka Safar",
-    paras = {
-      "Gham ke is daur ke baad Allah ne aap ko raat ke ek hisse mein Masjid-e-Haram se Masjid-e-Aqsa aur wahan se aasmanon ki bulandiyon tak ka safar karaya.",
-      "Is mubarak safar mein ummat ke liye panj waqt ki namaz ka azeem tohfa ata hua, jo momin ke liye mi'raj ki haisiyat rakhti hai."
-    }
-  },
-  {
-    title = "12. Bai'at-e-Aqabah Aur Hijrat-e-Madina",
-    paras = {
-      "Hajj ke mauqe par Madina (Yathrib) ke logon ne Islam qubool kiya aur Aqabah mein do ahem bai'aten keen, jin se Madina mein Islam ke phailne ki raah khuli.",
-      "Jab Makkah mein qatl ki sazish tayar hui to Allah ke hukam se aap ne Hazrat Abu Bakr (R.A.) ke saath hijrat farmayi, Ghar-e-Saur mein thehre, aur salamat Madina Munawara pohnche."
-    }
-  },
-  {
-    title = "13. Madni Muashra: Masjid-e-Nabawi, Muwakhat Aur Meesaq-e-Madina",
-    paras = {
-      "Madina pohnch kar sab se pehle Masjid-e-Nabawi ki tameer hui jo ibadat, ilm, aur mashware ka markaz bani.",
-      "Muhajir aur Ansar sahaba ke darmiyan 'Muwakhat' (bhai-chara) qaim kiya gaya, aur mukhtalif grohon ke saath aman-o-muahiday ke liye 'Meesaq-e-Madina' tay paya."
-    }
-  },
-  {
-    title = "14. Aham Ghazwat Aur Sulh-e-Hudaibiya",
-    paras = {
-      "Madni daur mein deen aur musalmanon ke difaa ke liye Ghazwa-e-Badr, Uhud, aur Khandaq jese aham marahil aaye jin mein sabr, ittehad, aur itaat ke azeem asbaq milay.",
-      "Sulh-e-Hudaibiya zahir mein narm muahida lagti thi, lekin Quran ne use 'Fatah-e-Mubeen' qarar diya kyunke is se aman aur dawat ke darwaze khulay."
-    }
-  },
-  {
-    title = "15. Fatah-e-Makkah Aur Arab Mein Islam Ka Phailao",
-    paras = {
-      "Muahida shikanon ke khilaf 8 Hijri mein das hazar sahaba ke saath Makkah mein dakhil hue, aur kisi inteqam ke bajaye aam muafi ka elan kiya: 'Aaj tum par koi sarzanish nahi'.",
-      "Kaaba ko buton se paak kiya gaya, aur iske baad poore Arab se qabail dar qabail Islam mein dakhil hone lage."
-    }
-  },
-  {
-    title = "16. Hajjat-ul-Wida, Akhlaq-e-Nabawi ﷺ Aur Wisal-e-Mubarak",
-    paras = {
-      "10 Hijri mein aap ne Hajjat-ul-Wida farmaya aur aakhri khutbe mein jaan, maal, izzat ke tahaffuz, sood ke khatme, aur insani barabari ka aalamgir paigham diya.",
-      "Aap ke akhlaq Quran ki jhalak thay. 11 Hijri mein deen ki takmeel ke baad aap ka wisal-e-mubarak hua, aur aap ka paigham hamesha ke liye zinda raha."
-    }
-  },
-  {
-    title = "17. Azwaj-e-Mutahharat (R.A.) Aur Ahl-e-Bait (R.A.) Ka Zikr",
-    paras = {
-      "Ummat ki maon (Azwaj-e-Mutahharat) aur Ahl-e-Bait (R.A.) ne Nabi Kareem ﷺ ki gharelu zindagi, fiqh, aur ahadees ko aage pohanchane mein numayan kirdar ada kiya.",
-      "Unka ehtiram aur mohabbat har momin ke dil mein ahem maqam rakhti hai."
-    }
-  },
-  {
-    title = "18. Khulafa-e-Rashideen (R.A.) Aur Ashara Mubashara Se Ta'aruf",
-    paras = {
-      "Hazrat Abu Bakr Siddiq, Hazrat Umar Farooq, Hazrat Uthman Ghani, aur Hazrat Ali (R.A.) ne Nabi Kareem ﷺ ke baad khilafat aur ummat ki rehnumai ke faraiz anjam diye.",
-      "Ashara Mubashara woh dus jaleel-ul-qadr sahaba hain jinhein dunya hi mein jannat ki basharat di gayi."
-    }
-  },
-  {
-    title = "19. Nabi Kareem ﷺ Ki Duain Aur Rozmarra Zindagi Ke Aadaab",
-    paras = {
-      "Nabi Kareem ﷺ ki rozmarra zindagi mein sone, jaagne, khane, peene, ghar aane-jaane, aur har mushkil mein Allah se ruju karne ki mukammal rehnumai mojood hai.",
-      "Aap ke aadaab insani zindagi ko barakat aur tarteeb bakhshte hain."
-    }
-  },
-  {
-    title = "20. Nabi Kareem ﷺ Ke Asma-e-Mubarak Aur Sifat",
-    paras = {
-      "Nabi Kareem ﷺ ke mubarak naamon mein Muhammad, Ahmad, Mahi, Hashir, aur Aqib jese asma shamil hain, jo aap ki shan aur risalat ki khusiyat bayan karte hain.",
-      "Aap ki sift mein rahmat, shafqat, hilm, amanat, aur hidayat ki dawat numayan hain."
-    }
-  },
-  {
-    title = "21. Madina Munawara Ke Wufood Aur Islam Ki Dawat",
-    paras = {
-      "Fatah-e-Makkah ke baad mukhtalif ilaqon aur qabail ke wafad Madina Munawara hazir hote, Islam qubool karte, aur apne ilaqon mein deen ki taleem le kar jate.",
-      "Is se dawat-e-deen ko naya farogh mila aur muashrati rabtay mazboot hue."
-    }
-  },
-  {
-    title = "22. Aakhri Ayyam Ki Nasihaten Aur Paigham-e-Ummat",
-    paras = {
-      "Aakhri ayyam mein bhi aap ne namaz, ghulamon/kamzoron ke huqooq, aur khair-khwahi ki takeed farmayi.",
-      "Ummat ke liye bunyadi paigham yahi hai ke Quran-o-Sunnat ko mazbooti se thaama jaye, ittehad aur akhlaq ko apnaya jaye, aur ilm-o-amal ko aage barhaya jaye."
-    }
-  }
-}
-
-local function openSeerahSection()
-  showOverlayDialog("Seerah-un-Nabi ﷺ (22 Topics)", function(body, c)
-    local titles = {}
-    for _, tp in ipairs(SEERAH_TOPICS) do
-      table.insert(titles, tp.title)
-    end
-
-    local lastIdx = prefs.getInt("seerah_last_idx", 0)
-    if lastIdx >= 1 and lastIdx <= #SEERAH_TOPICS then
-      local btnRes = createStyledButton("Resume: " .. SEERAH_TOPICS[lastIdx].title, c.accent, c.btnText)
-      btnRes.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          local tp = SEERAH_TOPICS[lastIdx]
-          openParagraphStoryReader("Seerah-un-Nabi ﷺ", tp.title, tp.paras, "Seerah", "seerah_" .. tostring(lastIdx))
-        end
-      })
-      body.addView(btnRes)
-    end
-
-    local lblSel = TextView(ctx)
-    lblSel.setText("\nSelect Topic (1 - 22):")
-    lblSel.setTextColor(c.text)
-    body.addView(lblSel)
-
-    local sp = Spinner(ctx)
-    sp.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, titles))
-    if lastIdx >= 1 and lastIdx <= #SEERAH_TOPICS then
-      sp.setSelection(lastIdx - 1)
-    end
-    body.addView(sp)
-
-    local btnOpen = createStyledButton("Open Topic (Paragraph by Paragraph)", c.accent, c.btnText)
-    btnOpen.setOnClickListener(View.OnClickListener{
-      onClick = function()
-        local idx = sp.getSelectedItemPosition() + 1
-        local tp = SEERAH_TOPICS[idx]
-        if tp then
-          pcall(function() editor.putInt("seerah_last_idx", idx).apply() end)
-          openParagraphStoryReader("Seerah-un-Nabi ﷺ", tp.title, tp.paras, "Seerah", "seerah_" .. tostring(idx))
-        end
-      end
-    })
-    body.addView(btnOpen)
-
-    for idx, tp in ipairs(SEERAH_TOPICS) do
-      local card = createCardContainer(c)
-      local tvT = TextView(ctx)
-      tvT.setText(tp.title .. " (" .. tostring(#tp.paras) .. " Paragraphs)")
-      tvT.setTextColor(c.accent)
-      tvT.setTextSize(17)
-      tvT.setTypeface(nil, Typeface.BOLD)
-      card.addView(tvT)
-
-      local btnRead = createStyledButton("Read Paragraph by Paragraph", c.bg, c.text)
-      btnRead.setOnClickListener(View.OnClickListener{
-        onClick = function()
-          pcall(function() editor.putInt("seerah_last_idx", idx).apply() end)
-          openParagraphStoryReader("Seerah-un-Nabi ﷺ", tp.title, tp.paras, "Seerah", "seerah_" .. tostring(idx))
-        end
-      })
-      card.addView(btnRead)
-      body.addView(card)
-    end
-  end)
-end
-
 local SURAH_NAMES = {
   "1. Al-Fatihah", "2. Al-Baqarah", "3. Aal-E-Imran", "4. An-Nisa", "5. Al-Ma'idah",
   "6. Al-An'am", "7. Al-A'raf", "8. Al-Anfal", "9. At-Tawbah", "10. Yunus",
@@ -2248,7 +1573,8 @@ local function openQuranReader(titleLabel, ayahsList, startIndex, resumeMeta)
       showingTranslation = false
       updateView()
       audioStatus.setText(item.isBismillah and "Playing Bismillah Tilawat..." or "Playing Arabic Tilawat...")
-      local arUrl = "https://cdn.islamic.network/quran/audio/128/" .. savedQari .. "/" .. tostring(item.number) .. ".mp3"
+      local qariBitrate = (savedQari == "ar.minshawi" or savedQari == "ar.muhammadayyoub") and "128" or "64"
+      local arUrl = "https://cdn.islamic.network/quran/audio/" .. qariBitrate .. "/" .. savedQari .. "/" .. tostring(item.number) .. ".mp3"
       local session = audioSessionToken
 
       local function afterAyahDone()
@@ -2615,8 +1941,8 @@ local function openHolyQuranMenu()
     lblQari.setTextColor(c.text)
     body.addView(lblQari)
 
-    local qariIds = {"ar.alafasy", "ar.abdulbasitmurattal", "ar.abdulsamad", "ar.husary", "ar.minshawi", "ar.saoodshuraym", "ar.mahermuaiqly", "ar.ahmedajamy"}
-    local qariNames = {"Mishary Rashid Alafasy", "Abdul Basit (Murattal)", "Abdul Basit (Mujawwad)", "Mahmoud Khalil Al-Husary", "Mohamed Siddiq Al-Minshawi", "Saud Al-Shuraim", "Maher Al-Muaiqly", "Ahmed Al-Ajmy"}
+    local qariIds = {"ar.alafasy", "ar.abdulbasitmurattal", "ar.abdulsamad", "ar.husary", "ar.husarymujawwad", "ar.minshawi", "ar.minshawimujawwad", "ar.saoodshuraym", "ar.mahermuaiqly", "ar.ahmedajamy", "ar.abdurrahmaansudais", "ar.shaatree", "ar.hanirifai", "ar.hudhaify", "ar.muhammadayyoub"}
+    local qariNames = {"Mishary Rashid Alafasy", "Abdul Basit (Murattal)", "Abdul Basit (Mujawwad)", "Mahmoud Khalil Al-Husary", "Al-Husary (Mujawwad)", "Mohamed Siddiq Al-Minshawi", "Al-Minshawi (Mujawwad)", "Saud Al-Shuraim", "Maher Al-Muaiqly", "Ahmed Al-Ajmy", "Abdurrahman As-Sudais", "Abu Bakr Ash-Shaatree", "Hani Ar-Rifai", "Ali Al-Hudhaify", "Muhammad Ayyoub"}
     local spQari = Spinner(ctx)
     spQari.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, qariNames))
     local qariInitDone = false
@@ -4127,7 +3453,7 @@ local function openDigitalTasbeeh()
 end
 
 local function openBookmarksMenu()
-  local categories = {"All", "Quran", "Hadith", "Dua", "Ambiya", "Seerah", "Custom", "General"}
+  local categories = {"All", "Quran", "Hadith", "Dua", "Custom", "General"}
   local selectedCat = "All"
 
   showOverlayDialog("My Bookmarks", function(body, c, dlg)
@@ -4255,8 +3581,8 @@ local function openSettings()
     lblTr.setTextColor(c.text)
     body.addView(lblTr)
 
-    local trIds = {"ur.jalandhry", "ur.maududi", "ur.ahmedali", "ur.qadri", "ur.junagarhi"}
-    local trNames = {"Fateh Muhammad Jalandhry", "Abul A'la Maududi", "Ahmed Ali", "Tahir ul Qadri", "Muhammad Junagarhi"}
+    local trIds = {"ur.jalandhry", "ur.maududi", "ur.ahmedali", "ur.qadri", "ur.junagarhi", "ur.kanzuliman", "ur.jawadi", "ur.najafi"}
+    local trNames = {"Fateh Muhammad Jalandhry", "Abul A'la Maududi", "Ahmed Ali", "Tahir ul Qadri", "Muhammad Junagarhi", "Kanzul Iman (Ahmed Raza Khan)", "Syed Zeeshan Haider Jawadi", "Muhammad Hussain Najafi"}
     local spTr = Spinner(ctx)
     spTr.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, trNames))
     for i, id in ipairs(trIds) do
@@ -4428,6 +3754,37 @@ local function openSettings()
   end)
 end
 
+local function openConnectWithUs()
+  showOverlayDialog("Connect With Us", function(body, c, dlg)
+    local tv = TextView(ctx)
+    tv.setText("Farhan Tech Lab\n\nConnect with us on all platforms:")
+    tv.setTextColor(c.text)
+    tv.setTextSize(16)
+    body.addView(tv)
+    local links = {
+      {label = "Telegram Channel (Farhan Tech Lab)", url = TELEGRAM_URL},
+      {label = "WhatsApp Group (" .. WHATSAPP_GROUP_NAME .. ")", url = WHATSAPP_GROUP_URL},
+      {label = "Website (farhantechlab.github.io)", url = WEBSITE_URL},
+      {label = "Subscribe My YouTube Channel (Farhan Tech Lab)", url = YOUTUBE_URL}
+    }
+    for _, item in ipairs(links) do
+      local btn = createStyledButton(item.label, c.card, c.text)
+      local url = item.url
+      btn.setOnClickListener(View.OnClickListener{
+        onClick = function() openUrlSafeAfterDismiss(dlg, url) end
+      })
+      body.addView(btn)
+    end
+    local btnEmail = createStyledButton("Email (" .. FEEDBACK_EMAIL .. ")", c.card, c.text)
+    btnEmail.setOnClickListener(View.OnClickListener{
+      onClick = function()
+        openEmailAfterDismiss(dlg, "Islamic Hub Pro v" .. CURRENT_VERSION, "Assalam-o-Alaikum Hafiz Muhammad Farhan,\n\n")
+      end
+    })
+    body.addView(btnEmail)
+  end)
+end
+
 local function showMainMenu()
   local c = getColors()
   local dlg = newJieshuoDialog(APP_NAME .. " v" .. CURRENT_VERSION)
@@ -4436,16 +3793,6 @@ local function showMainMenu()
   root.setOrientation(LinearLayout.VERTICAL)
   root.setBackgroundColor(c.bg)
   root.setPadding(28, 28, 28, 28)
-
-  local tvNotice = TextView(ctx)
-  tvNotice.setText("Join Telegram channel Farhan Tech Lab for latest plugin updates")
-  tvNotice.setTextColor(c.accent)
-  tvNotice.setTextSize(14)
-  tvNotice.setPadding(0, 0, 0, 14)
-  tvNotice.setOnClickListener(View.OnClickListener{
-    onClick = function() openUrlSafeAfterDismiss(dlg, TELEGRAM_URL) end
-  })
-  root.addView(tvNotice)
 
   local scroll = ScrollView(ctx)
   local slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1)
@@ -4457,8 +3804,6 @@ local function showMainMenu()
   local items = {
     {label = "Holy Quran", fn = openHolyQuranMenu},
     {label = "Hadith Books (Sihah-e-Sittah)", fn = openHadithSection},
-    {label = "Ambiya Ke Qissay (25 Ambiya)", fn = openAmbiyaStoriesSection},
-    {label = "Seerah-un-Nabi ﷺ (22 Topics)", fn = openSeerahSection},
     {label = "6 Kalimas & Namaz Guide", fn = openKalimasAndNamaz},
     {label = "Masnoon Duain", fn = openMasnoonDuain},
     {label = "Custom Duain & Wazaif", fn = openCustomDuainWazaif},
@@ -4468,7 +3813,8 @@ local function showMainMenu()
     {label = "Zakat Calculator", fn = openZakatCalculator},
     {label = "Digital Tasbeeh Counter", fn = openDigitalTasbeeh},
     {label = "My Bookmarks", fn = openBookmarksMenu},
-    {label = "Settings", fn = openSettings}
+    {label = "Settings", fn = openSettings},
+    {label = "Connect With Us", fn = openConnectWithUs}
   }
 
   for _, item in ipairs(items) do
